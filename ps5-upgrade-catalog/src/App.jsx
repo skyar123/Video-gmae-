@@ -95,6 +95,7 @@ import { AUDIENCES, audienceFor, parentFlags, plainDescriptors, suitsAudience, w
 import { priceStanding } from '../api/standing.mjs';
 import gamesData from './games.json';
 import { playsOnPortal, PORTAL_CAVEAT } from './portal.js';
+import { affinityFrom, rankForYou, rankWithReasons, voiceOf } from './goss-rank.js';
 import { evictStoreRows } from './store-cache.js';
 import creatorsData from './creators.json';
 
@@ -6788,6 +6789,31 @@ function relativeTime(iso) {
  * ------------------------------------------------------------------ */
 
 const READING_KEY = 'readingList';
+/**
+ * How often this reader opens each voice in the Goss.
+ *
+ * The one thing the feed can honestly learn from. Opening a story is a real
+ * signal and it is the only one there is: nothing here measures how long
+ * something stayed on screen or how far it was scrolled, because the app has
+ * no truthful way to observe either.
+ */
+const GOSS_OPENS_KEY = 'gossOpens';
+
+/** Storage is a shared, editable space: treat what comes back as hostile. */
+const readGossOpens = () => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(GOSS_OPENS_KEY) ?? '{}');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    return Object.fromEntries(
+      Object.entries(raw).filter(
+        ([voice, n]) => typeof voice === 'string' && Number.isFinite(n) && n > 0,
+      ),
+    );
+  } catch {
+    return {};
+  }
+};
+
 const GOSS_SEEN_KEY = 'gossSeenAt';
 const GOSS_READ_KEY = 'gossRead';
 
@@ -6978,6 +7004,7 @@ function GossMedia({ burst, videoId, playing, onPlay, onStop }) {
 
 function GossCard({
   burst,
+  reason,
   fresh,
   kept,
   onKeep,
@@ -7100,12 +7127,12 @@ function GossCard({
                 href={burst.link}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={() => onRead?.(burst.link)}
+                onClick={() => onRead?.(burst.link, burst)}
                 onAuxClick={(event) => {
                   // Opening in a background tab with the middle button is
                   // how a lot of reading actually gets done, and it fires no
                   // click at all.
-                  if (event.button === 1) onRead?.(burst.link);
+                  if (event.button === 1) onRead?.(burst.link, burst);
                 }}
                 className={`line-clamp-3 text-sm leading-snug after:absolute after:inset-0 after:content-[''] hover:underline ${
                   read
@@ -7118,6 +7145,22 @@ function GossCard({
               {burst.summary && (
                 <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                   {burst.summary}
+                </p>
+              )}
+
+              {/*
+                * Why this one is here, when there is a reason worth giving.
+                *
+                * A feed that cannot explain itself is one nobody can correct,
+                * and the app already says why it picked a game. Most stories
+                * get nothing: "because it is recent" on all two hundred is
+                * noise that teaches people to stop reading the few that say
+                * something real.
+                */}
+              {reason && (
+                <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-300">
+                  <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  {reason}
                 </p>
               )}
 
@@ -7159,9 +7202,9 @@ function GossCard({
                             href={row.link}
                             target="_blank"
                             rel="noopener noreferrer"
-                            onClick={() => onRead?.(row.link)}
+                            onClick={() => onRead?.(row.link, row)}
                             onAuxClick={(event) => {
-                              if (event.button === 1) onRead?.(row.link);
+                              if (event.button === 1) onRead?.(row.link, row);
                             }}
                             className="block hover:underline"
                           >
@@ -7302,6 +7345,8 @@ function GossPanel({
   opened,
   onRead,
   onOpenGame,
+  affinity,
+  interestIn,
 }) {
   /*
    * The saved shelf is built from what was stored, not from what is still in
@@ -7329,7 +7374,18 @@ function GossPanel({
   );
   const [kind, setKind] = useState('all');
   const [tone, setTone] = useState('all');
-  const [order, setOrder] = useState('top');
+  /*
+   * For you is the opening order, and Top and Latest stay where they were.
+   *
+   * Top and Latest are the same feed for everybody: one ranked by how loud a
+   * thing is, one by the clock. Neither notices that you open one writer
+   * every day and never open another, which is the whole difference between
+   * a list of what happened and a feed.
+   *
+   * With nothing known about a reader it falls through to newest first, so
+   * a first visit is not a worse version of Latest.
+   */
+  const [order, setOrder] = useState('you');
 
   /*
    * The Unread list holds still while you are reading it.
@@ -7441,7 +7497,35 @@ function GossPanel({
       ? [...picked].sort(
           (a, b) => new Date(b.publishedAt ?? 0) - new Date(a.publishedAt ?? 0),
         )
+      : order === 'you'
+      ? rankForYou(picked, {
+          affinity,
+          read: readLinks,
+          interestIn,
+        })
       : rankAcrossChannels(picked);
+
+  /*
+   * Why each pick is where it is, worked out once for the whole list.
+   *
+   * Only the handful that have a reason worth printing get one: labelling
+   * every story "because it is recent" is noise that teaches people to stop
+   * reading the labels on the few that matter.
+   */
+  /*
+   * Not a hook: this sits below the early returns above, so a useMemo here
+   * is a conditional hook and React will not have it. The work is one pass
+   * over a list already in hand, which is cheaper than the render it is part
+   * of.
+   */
+  const reasons =
+    order === 'you'
+      ? new Map(
+          rankWithReasons(ordered, { affinity, read: readLinks, interestIn })
+            .filter((row) => row.reason)
+            .map((row) => [row.burst.link, row.reason]),
+        )
+      : new Map();
 
   /*
    * Four outlets on one report arrive as one card, and this is the last
@@ -7495,6 +7579,7 @@ function GossPanel({
 
       <div className="mb-2 flex gap-1.5">
         {[
+          ['you', 'For you', Sparkles],
           ['top', 'Top', Flame],
           ['latest', 'Latest', Clock],
         ].map(([value, label, Icon]) => (
@@ -7578,6 +7663,7 @@ function GossPanel({
           <li key={burst.link}>
             <GossCard
               burst={burst}
+              reason={reasons.get(burst.link)}
               fresh={isFresh(burst)}
               kept={keptLinks.has(burst.link)}
               onKeep={() => onKeep(burst)}
@@ -7866,6 +7952,9 @@ function BriefingDrawer({
   onTab,
   onClose,
   catalogTitles,
+  // Worked out above, where the ratings and the wishlist live. Reaching for
+  // them from in here is what made the Goss tab throw on open.
+  interestIn,
   upcoming,
   saved,
   onToggleSaved,
@@ -7883,8 +7972,30 @@ function BriefingDrawer({
    * list does: this is the component that renders the panel using it.
    */
   const [opened, setOpened] = useState(readOpenedStories);
+  const [gossOpens, setGossOpens] = useState(readGossOpens);
+  const gossAffinity = useMemo(() => affinityFrom(gossOpens), [gossOpens]);
 
-  const markStoryRead = useCallback((link) => {
+  const markStoryRead = useCallback((link, burst) => {
+    /*
+     * Opening something is also how the feed learns whose work you read.
+     *
+     * Counted per voice rather than per story, because the question the feed
+     * is trying to answer is "whose work does this person come back for",
+     * and one writer's ten pieces are ten answers to it.
+     */
+    const voice = voiceOf(burst);
+    if (voice) {
+      setGossOpens((previous) => {
+        const next = { ...previous, [voice]: (previous[voice] ?? 0) + 1 };
+        try {
+          localStorage.setItem(GOSS_OPENS_KEY, JSON.stringify(next));
+        } catch {
+          // Without storage the feed simply does not learn, which is the
+          // behaviour it had before any of this.
+        }
+        return next;
+      });
+    }
     setOpened((previous) => {
       const next = markRead(previous, link);
       if (next === previous) return previous;
@@ -8010,6 +8121,8 @@ function BriefingDrawer({
               opened={opened}
               onRead={markStoryRead}
               onOpenGame={onOpenGame}
+              affinity={gossAffinity}
+              interestIn={interestIn}
             />
           ) : (
             <UpcomingPanel
@@ -8285,6 +8398,43 @@ export default function App() {
     [],
   );
   const catalogTitles = useMemo(() => new Set(curatedByName.keys()), [curatedByName]);
+
+  /*
+   * What this reader has already said about the game a story is about.
+   *
+   * A story carries a store id and a name, and the two sides of the app key
+   * their opinions differently: a written-up game by its own id, a store row
+   * by `store:<id>`. Both are checked, because the same game can be met
+   * either way and an opinion given on one is an opinion about the game.
+   *
+   * The negatives are read first on purpose. Somebody who thumbed a game
+   * down or bounced off it has told the app to stop putting it in front of
+   * them, and letting its news back in through the Goss would be the app
+   * hearing that and ignoring it.
+   */
+  const gossInterest = useCallback(
+    (burst) => {
+      const game = burst?.game;
+      if (!game?.name) return null;
+      const twin = curatedByName.get(String(game.name).toLowerCase());
+      const keys = [twin?.id, game.storeId == null ? null : `store:${game.storeId}`].filter(
+        Boolean,
+      );
+      if (keys.length === 0) return null;
+      const verdicts = keys.map((key) => ratings.get(key)).filter(Boolean);
+      const states = keys.map((key) => backlog.get(key)).filter(Boolean);
+      if (verdicts.includes('dislike')) return 'disliked';
+      if (states.includes('bounced')) return 'bounced';
+      if (states.includes('playing')) return 'playing';
+      if (keys.some((key) => wishlist.has(key))) return 'wishlisted';
+      if (verdicts.includes('like')) return 'liked';
+      if (keys.some((key) => library.has(key))) return 'owned';
+      if (states.includes('finished')) return 'finished';
+      return null;
+    },
+    [curatedByName, ratings, backlog, wishlist, library],
+  );
+
 
   const set = useCallback(
     (key, value) =>
@@ -11209,6 +11359,7 @@ export default function App() {
       <BriefingDrawer
         open={briefing.open}
         tab={briefing.tab}
+        interestIn={gossInterest}
         onTab={(tab) => setBriefing((previous) => ({ ...previous, tab }))}
         onOpenGame={(game) => {
           // Out of the drawer and onto the game: a write-up where there is

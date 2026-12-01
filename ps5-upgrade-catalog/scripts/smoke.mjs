@@ -2064,10 +2064,86 @@ async function theSheetPillsNarrowTheShelf() {
 failures += await theFeedStartsQuietAndPlays();
 failures += await theSheetPillsNarrowTheShelf();
 
+/*
+ * The Goss learns whose work you open.
+ *
+ * Top ranks by how loud a thing is and Latest by the clock, and both are the
+ * same feed for everybody. Neither notices that somebody opens one writer
+ * every day and never opens another, which is the difference between a list
+ * of what happened and a feed.
+ *
+ * Its own context, because what it learns lives in localStorage and leaking
+ * a seeded reading history into the other checks would quietly reorder their
+ * feeds.
+ */
+async function theGossLearnsWhoYouRead() {
+  const label = 'The Goss learns who you read';
+  const problems = [];
+  let note = '';
+  const visit = async (seed) => {
+    const context = await browser.newContext({ viewport: { width: 430, height: 1200 } });
+    const page = await context.newPage();
+    const thrown = [];
+    page.on('pageerror', (error) => thrown.push(String(error).slice(0, 110)));
+    if (seed) await page.addInitScript(seed);
+    await page.goto(`${BASE}/?read=goss`, { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(9000);
+    const seen = await page.evaluate(() => ({
+      stories: document.querySelectorAll('li').length,
+      reasons: [...document.querySelectorAll('p')]
+        .map((n) => n.textContent.trim())
+        .filter((t) => /^You open .+ a lot$/.test(t)),
+      forYou: [...document.querySelectorAll('button')].some(
+        (n) => n.textContent.trim() === 'For you' && n.getAttribute('aria-pressed') === 'true',
+      ),
+    }));
+    await context.close();
+    return { ...seen, thrown };
+  };
+
+  try {
+    const cold = await visit(null);
+    if (cold.thrown.length > 0) problems.push(`the Goss threw: ${cold.thrown[0]}`);
+    if (cold.stories === 0) problems.push('the Goss came back empty, so this proves nothing');
+    if (!cold.forYou) problems.push('For you is not the order it opens in');
+    // Nothing known about a reader is not a reason to invent one.
+    if (cold.reasons.length > 0) {
+      problems.push(`a fresh reader was told ${JSON.stringify(cold.reasons[0])}`);
+    }
+
+    const taught = await visit(() => {
+      try {
+        localStorage.setItem(
+          'gossOpens',
+          JSON.stringify({ 'press:Aftermath': 18, 'press:Kotaku': 2 }),
+        );
+      } catch {
+        // then the feed simply will not learn, and the check will say so
+      }
+    });
+    if (taught.thrown.length > 0) problems.push(`the Goss threw: ${taught.thrown[0]}`);
+    if (taught.reasons.length === 0) {
+      problems.push('reading one voice eighteen times changed nothing');
+    } else if (!taught.reasons.some((line) => line.includes('Aftermath'))) {
+      problems.push(`it learned the wrong voice: ${JSON.stringify(taught.reasons[0])}`);
+    }
+
+    note = `${cold.stories} stories, ${taught.reasons.length} explained after reading`;
+    console.log(`${problems.length ? 'FAIL' : ' ok '} ${label.padEnd(32)} ${note}`);
+  } catch (error) {
+    problems.push(String(error).slice(0, 110));
+    console.log(`FAIL ${label.padEnd(32)} ${String(error).slice(0, 60)}`);
+  }
+  if (problems.length > 0) fail(label, problems.join('; '));
+  return problems.length > 0 ? 1 : 0;
+}
+
+failures += await theGossLearnsWhoYouRead();
+
 await browser.close();
 stop();
 
-const total = SURFACES.length + 21;
+const total = SURFACES.length + 22;
 if (failures > 0) {
   // Named, not just counted, so the last line of a truncated log still says
   // what to go and look at.
