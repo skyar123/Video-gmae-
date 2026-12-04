@@ -2140,10 +2140,95 @@ async function theGossLearnsWhoYouRead() {
 
 failures += await theGossLearnsWhoYouRead();
 
+/*
+ * And the half that lets you answer back.
+ *
+ * Saying why a story is in the feed is only useful if you can disagree. An
+ * explanation you cannot answer is a statement, and a feed nobody can
+ * correct is one that gets steadily more confident about a mistake.
+ *
+ * Turning a voice down takes it out of For you and leaves Top and Latest
+ * exactly as they were, which is the line between a filter the reader set
+ * and a filter the app decided on. This checks both halves of that, because
+ * dropping the stories everywhere would be the easy way to pass the first.
+ */
+async function youCanTurnAVoiceDown() {
+  const label = 'You can turn a voice down';
+  const problems = [];
+  let note = '';
+
+  // Worked out from the feed as it is, rather than naming an outlet that may
+  // not be publishing today.
+  let busiest = [];
+  try {
+    const payload = await (await fetch(`${BASE}/api/goss`)).json();
+    const counts = new Map();
+    for (const burst of payload.bursts ?? []) {
+      const voice =
+        burst.channel === 'bluesky'
+          ? burst.author && `bluesky:${burst.author}`
+          : burst.source && `${burst.channel ?? 'press'}:${burst.source}`;
+      if (voice) counts.set(voice, (counts.get(voice) ?? 0) + 1);
+    }
+    busiest = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2);
+  } catch (error) {
+    problems.push(`could not read the feed: ${String(error).slice(0, 60)}`);
+  }
+
+  const shelfSizes = async (muted) => {
+    const context = await browser.newContext({ viewport: { width: 430, height: 1200 } });
+    const page = await context.newPage();
+    if (muted) {
+      await page.addInitScript((rows) => {
+        try {
+          localStorage.setItem('gossMuted', JSON.stringify(rows));
+        } catch {
+          // then the check below will say it changed nothing
+        }
+      }, muted);
+    }
+    await page.goto(`${BASE}/?read=goss`, { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(9000);
+    const count = () => page.evaluate(() => document.querySelectorAll('li').length);
+    const forYou = await count();
+    await page.locator('button').filter({ hasText: /^Top$/ }).first().click();
+    await page.waitForTimeout(2500);
+    const top = await count();
+    await context.close();
+    return { forYou, top };
+  };
+
+  try {
+    if (busiest.length === 2) {
+      const plain = await shelfSizes(null);
+      if (plain.forYou === 0) problems.push('the Goss came back empty, so this proves nothing');
+
+      const quieter = await shelfSizes(busiest.map(([voice]) => voice));
+      if (!(quieter.forYou < plain.forYou)) {
+        problems.push(
+          `muting two voices left For you at ${quieter.forYou}, was ${plain.forYou}`,
+        );
+      }
+      if (quieter.top !== plain.top) {
+        problems.push(`muting changed Top as well: ${plain.top} became ${quieter.top}`);
+      }
+      note = `For you ${plain.forYou} to ${quieter.forYou}, Top held at ${plain.top}`;
+    }
+    console.log(`${problems.length ? 'FAIL' : ' ok '} ${label.padEnd(32)} ${note}`);
+  } catch (error) {
+    problems.push(String(error).slice(0, 110));
+    console.log(`FAIL ${label.padEnd(32)} ${String(error).slice(0, 60)}`);
+  }
+  if (problems.length > 0) fail(label, problems.join('; '));
+  return problems.length > 0 ? 1 : 0;
+}
+
+failures += await youCanTurnAVoiceDown();
+
 await browser.close();
 stop();
 
-const total = SURFACES.length + 22;
+const total = SURFACES.length + 23;
 if (failures > 0) {
   // Named, not just counted, so the last line of a truncated log still says
   // what to go and look at.

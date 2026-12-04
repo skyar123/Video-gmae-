@@ -95,7 +95,7 @@ import { AUDIENCES, audienceFor, parentFlags, plainDescriptors, suitsAudience, w
 import { priceStanding } from '../api/standing.mjs';
 import gamesData from './games.json';
 import { playsOnPortal, PORTAL_CAVEAT } from './portal.js';
-import { affinityFrom, rankForYou, rankWithReasons, voiceOf } from './goss-rank.js';
+import { affinityFrom, rankForYou, rankWithReasons, voiceOf, voiceName } from './goss-rank.js';
 import { evictStoreRows } from './store-cache.js';
 import creatorsData from './creators.json';
 
@@ -6799,10 +6799,16 @@ const READING_KEY = 'readingList';
  */
 const GOSS_OPENS_KEY = 'gossOpens';
 
+/** The same count, by the sort of thing it was rather than by who said it. */
+const GOSS_KIND_OPENS_KEY = 'gossKindOpens';
+
+/** Voices the reader has turned down, which is the other half of saying why. */
+const GOSS_MUTED_KEY = 'gossMuted';
+
 /** Storage is a shared, editable space: treat what comes back as hostile. */
-const readGossOpens = () => {
+const readGossOpens = (key = GOSS_OPENS_KEY) => {
   try {
-    const raw = JSON.parse(localStorage.getItem(GOSS_OPENS_KEY) ?? '{}');
+    const raw = JSON.parse(localStorage.getItem(key) ?? '{}');
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
     return Object.fromEntries(
       Object.entries(raw).filter(
@@ -6811,6 +6817,17 @@ const readGossOpens = () => {
     );
   } catch {
     return {};
+  }
+};
+
+/** Storage is a shared, editable space: treat what comes back as hostile. */
+const readMutedVoices = () => {
+  try {
+    const rows = JSON.parse(localStorage.getItem(GOSS_MUTED_KEY) ?? '[]');
+    if (!Array.isArray(rows)) return new Set();
+    return new Set(rows.filter((voice) => typeof voice === 'string' && voice.length > 0));
+  } catch {
+    return new Set();
   }
 };
 
@@ -7335,6 +7352,93 @@ const GOSS_TONES = [
   ['nintendo', 'Nintendo'],
 ];
 
+/**
+ * What the feed has worked out, and the way to tell it it is wrong.
+ *
+ * The ranking already says why it put a story where it did. Saying why is
+ * only half of it: an explanation you cannot answer is a statement, and the
+ * reason this is here at all is that a feed nobody can correct is one that
+ * gets steadily more confident about a mistake.
+ *
+ * It shows counts rather than a score. "You have opened Aftermath eighteen
+ * times" is a fact the reader can check against their own memory; "Aftermath:
+ * 0.87" is a number they have to take on trust.
+ */
+function GossTuning({ opens = {}, muted = new Set(), onToggleMuted, names, kinds }) {
+  const rows = Object.entries(opens)
+    .filter(([, times]) => Number.isFinite(times) && times > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12);
+  // A voice turned down before it was ever opened, or long enough ago that it
+  // has dropped off the list, still needs a way back.
+  for (const voice of muted) {
+    if (!rows.some(([name]) => name === voice)) rows.push([voice, 0]);
+  }
+
+  const topKind = [...(kinds ?? new Map())].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  const kindWords = {
+    beef: 'industry beef',
+    trailer: 'trailers',
+    review: 'reviews',
+    pod: 'podcasts',
+    buzz: 'chatter',
+  }[topKind];
+
+  return (
+    <div className="mb-2 rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 ring-1 ring-inset ring-slate-200 dark:ring-slate-700">
+      <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+        What this feed has learned
+      </p>
+      {rows.length === 0 ? (
+        <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          Nothing yet. It starts paying attention the first time you open
+          something, and until then this is the same feed everybody gets.
+        </p>
+      ) : (
+        <>
+          <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            Counted from what you have opened{kindWords ? `, mostly ${kindWords}` : ''}. Turn
+            anyone down and they leave For you, but stay in Top and Latest.
+          </p>
+          <ul className="mt-2 space-y-1">
+            {rows.map(([voice, times]) => {
+              const off = muted.has(voice);
+              return (
+                <li key={voice} className="flex items-center gap-2">
+                  <span
+                    className={`min-w-0 flex-1 truncate text-xs ${
+                      off
+                        ? 'text-slate-400 line-through dark:text-slate-500'
+                        : 'font-medium text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {names?.get(voice) ?? voice.slice(voice.indexOf(':') + 1)}
+                  </span>
+                  <span className="shrink-0 text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
+                    {times === 0 ? 'muted' : `${times} opened`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleMuted?.(voice)}
+                    aria-pressed={off}
+                    className={`inline-flex h-9 shrink-0 items-center rounded-full px-3 text-[11px] font-semibold transition-colors sm:h-7 ${
+                      off
+                        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 ring-1 ring-inset ring-slate-200 dark:ring-slate-600'
+                    }`}
+                  >
+                    {off ? 'Turn back on' : 'Less of this'}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
 function GossPanel({
   bursts,
   counts,
@@ -7346,6 +7450,10 @@ function GossPanel({
   onRead,
   onOpenGame,
   affinity,
+  kindAffinity,
+  muted,
+  onToggleMuted,
+  opens,
   interestIn,
 }) {
   /*
@@ -7386,6 +7494,7 @@ function GossPanel({
    * a first visit is not a worse version of Latest.
    */
   const [order, setOrder] = useState('you');
+  const [tuningOpen, setTuningOpen] = useState(false);
 
   /*
    * The Unread list holds still while you are reading it.
@@ -7500,6 +7609,8 @@ function GossPanel({
       : order === 'you'
       ? rankForYou(picked, {
           affinity,
+          kinds: kindAffinity,
+          muted,
           read: readLinks,
           interestIn,
         })
@@ -7518,10 +7629,27 @@ function GossPanel({
    * over a list already in hand, which is cheaper than the render it is part
    * of.
    */
+  /*
+   * Nice names for the voices the feed is carrying right now, so the tuning
+   * list can say "Aftermath" rather than "press:Aftermath". Anything it has
+   * learned but is not carrying today falls back to the tail of its key.
+   */
+  const voiceNames = new Map();
+  for (const burst of bursts) {
+    const key = voiceOf(burst);
+    if (key && !voiceNames.has(key)) voiceNames.set(key, voiceName(burst) ?? key);
+  }
+
   const reasons =
     order === 'you'
       ? new Map(
-          rankWithReasons(ordered, { affinity, read: readLinks, interestIn })
+          rankWithReasons(ordered, {
+          affinity,
+          kinds: kindAffinity,
+          muted,
+          read: readLinks,
+          interestIn,
+        })
             .filter((row) => row.reason)
             .map((row) => [row.burst.link, row.reason]),
         )
@@ -7598,7 +7726,40 @@ function GossPanel({
             {label}
           </button>
         ))}
+        {/*
+          * The way in to what the feed thinks it knows.
+          *
+          * Only beside For you, because it is the only order that uses any
+          * of it: offering to tune a list sorted by the clock would be
+          * offering a control that cannot change anything, which is the
+          * thing that made two places to filter confusing elsewhere.
+          */}
+        {order === 'you' && (
+          <button
+            type="button"
+            onClick={() => setTuningOpen((open) => !open)}
+            aria-expanded={tuningOpen}
+            aria-label="What this feed has learned about you"
+            className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all duration-200 ease-spring active:scale-95 sm:h-7 sm:w-7 ${
+              tuningOpen
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 ring-1 ring-inset ring-slate-200 dark:ring-slate-700'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
+
+      {tuningOpen && order === 'you' && (
+        <GossTuning
+          opens={opens}
+          muted={muted}
+          onToggleMuted={onToggleMuted}
+          names={voiceNames}
+          kinds={kindAffinity}
+        />
+      )}
 
       <div className="no-scrollbar mb-2 flex gap-1.5 overflow-x-auto">
         {chips.map(([value, label, count]) => (
@@ -7973,7 +8134,33 @@ function BriefingDrawer({
    */
   const [opened, setOpened] = useState(readOpenedStories);
   const [gossOpens, setGossOpens] = useState(readGossOpens);
+  const [gossKindOpens, setGossKindOpens] = useState(() => readGossOpens(GOSS_KIND_OPENS_KEY));
+  const [mutedVoices, setMutedVoices] = useState(readMutedVoices);
   const gossAffinity = useMemo(() => affinityFrom(gossOpens), [gossOpens]);
+  const gossKindAffinity = useMemo(() => affinityFrom(gossKindOpens), [gossKindOpens]);
+
+  /*
+   * Turning a voice down, and turning it back up.
+   *
+   * Stored as a list rather than a count, because this one is not a guess
+   * the feed is making from behaviour: it is an answer, and an answer should
+   * not decay on its own the way an affinity does.
+   */
+  const toggleMutedVoice = useCallback((voice) => {
+    if (!voice) return;
+    setMutedVoices((previous) => {
+      const next = new Set(previous);
+      if (next.has(voice)) next.delete(voice);
+      else next.add(voice);
+      try {
+        localStorage.setItem(GOSS_MUTED_KEY, JSON.stringify([...next]));
+      } catch {
+        // Without storage it lasts the visit, which is still the whole of
+        // the value while you are reading.
+      }
+      return next;
+    });
+  }, []);
 
   const markStoryRead = useCallback((link, burst) => {
     /*
@@ -7983,19 +8170,23 @@ function BriefingDrawer({
      * is trying to answer is "whose work does this person come back for",
      * and one writer's ten pieces are ten answers to it.
      */
-    const voice = voiceOf(burst);
-    if (voice) {
-      setGossOpens((previous) => {
-        const next = { ...previous, [voice]: (previous[voice] ?? 0) + 1 };
+    const count = (setter, key, name) => {
+      if (!name) return;
+      setter((previous) => {
+        const next = { ...previous, [name]: (previous[name] ?? 0) + 1 };
         try {
-          localStorage.setItem(GOSS_OPENS_KEY, JSON.stringify(next));
+          localStorage.setItem(key, JSON.stringify(next));
         } catch {
           // Without storage the feed simply does not learn, which is the
           // behaviour it had before any of this.
         }
         return next;
       });
-    }
+    };
+    count(setGossOpens, GOSS_OPENS_KEY, voiceOf(burst));
+    // And what sort of thing it was. A related story opened from inside a
+    // card carries no kind of its own, so it only counts toward its voice.
+    count(setGossKindOpens, GOSS_KIND_OPENS_KEY, burst?.kind ?? null);
     setOpened((previous) => {
       const next = markRead(previous, link);
       if (next === previous) return previous;
@@ -8122,6 +8313,10 @@ function BriefingDrawer({
               onRead={markStoryRead}
               onOpenGame={onOpenGame}
               affinity={gossAffinity}
+              kindAffinity={gossKindAffinity}
+              muted={mutedVoices}
+              onToggleMuted={toggleMutedVoice}
+              opens={gossOpens}
               interestIn={interestIn}
             />
           ) : (

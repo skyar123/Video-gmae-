@@ -190,3 +190,85 @@ test('rankWithReasons keeps the order and attaches the words', () => {
   assert.equal(rows[0].reason, 'Dredge is one you are playing');
   assert.equal(rows[1].reason, null);
 });
+
+test('the kind you keep opening rises', () => {
+  const now = Date.now();
+  const kinds = affinityFrom({ trailer: 12, buzz: 1 });
+  const trailer = scoreBurst({ kind: 'trailer', publishedAt: at(6, now) }, { now, kinds });
+  const buzz = scoreBurst({ kind: 'buzz', publishedAt: at(6, now) }, { now, kinds });
+  assert.ok(trailer.score > buzz.score);
+  assert.equal(scoreBurst({ publishedAt: at(6, now) }, { now, kinds }).kindScore, 0);
+});
+
+test('who you read outweighs what kind of thing it is', () => {
+  // Five kinds against dozens of voices: the kind is the coarser claim, and
+  // "you read chatter" is close to saying nothing when half the feed is it.
+  const now = Date.now();
+  const context = {
+    now,
+    affinity: affinityFrom({ 'press:Loved': 10 }),
+    kinds: affinityFrom({ buzz: 10 }),
+  };
+  const byVoice = scoreBurst(
+    { channel: 'press', source: 'Loved', kind: 'review', publishedAt: at(6, now) },
+    context,
+  );
+  const byKind = scoreBurst(
+    { channel: 'press', source: 'Stranger', kind: 'buzz', publishedAt: at(6, now) },
+    context,
+  );
+  assert.ok(byVoice.score > byKind.score);
+});
+
+test('the reason can name the kind, but the voice says it first', () => {
+  const now = Date.now();
+  const burst = { channel: 'press', source: 'Somebody', kind: 'trailer', publishedAt: at(2, now) };
+  const onlyKind = scoreBurst(burst, { now, kinds: affinityFrom({ trailer: 9 }) });
+  assert.equal(reasonFor(burst, onlyKind), 'You open a lot of trailers');
+
+  const both = scoreBurst(burst, {
+    now,
+    kinds: affinityFrom({ trailer: 9 }),
+    affinity: affinityFrom({ 'press:Somebody': 9 }),
+  });
+  assert.equal(reasonFor(burst, both), 'You open Somebody a lot');
+});
+
+test('a kind with no words of its own claims no reason', () => {
+  const now = Date.now();
+  const burst = { channel: 'press', source: 'S', kind: 'something-new', publishedAt: at(2, now) };
+  const parts = scoreBurst(burst, { now, kinds: affinityFrom({ 'something-new': 9 }) });
+  assert.ok(parts.kindScore > 0, 'it still counts toward the score');
+  assert.equal(reasonFor(burst, parts), null, 'it just has nothing to say about itself');
+});
+
+test('a muted voice leaves For you and nothing else', () => {
+  const now = Date.now();
+  const bursts = [
+    { link: 'a', channel: 'press', source: 'Noisy', publishedAt: at(1, now) },
+    { link: 'b', channel: 'press', source: 'Wanted', publishedAt: at(2, now) },
+    { link: 'c', channel: 'bluesky', author: 'loud.bsky.social', publishedAt: at(3, now) },
+  ];
+  const muted = new Set(['press:Noisy', 'bluesky:loud.bsky.social']);
+  const order = rankForYou(bursts, { now, muted });
+  assert.deepEqual(
+    order.map((b) => b.link),
+    ['b'],
+  );
+  // The same feed, unmuted, still has all three: nothing was destroyed.
+  assert.equal(rankForYou(bursts, { now }).length, 3);
+});
+
+test('muting something nobody said is harmless', () => {
+  const now = Date.now();
+  const bursts = [{ link: 'a', channel: 'press', source: 'Real', publishedAt: at(1, now) }];
+  assert.equal(rankForYou(bursts, { now, muted: new Set(['press:Imaginary']) }).length, 1);
+  assert.equal(rankForYou(bursts, { now, muted: new Set() }).length, 1);
+});
+
+test('a burst with no identifiable voice survives muting', () => {
+  // voiceOf returns null for these, and null must not match a muted entry.
+  const now = Date.now();
+  const bursts = [{ link: 'orphan', channel: 'bluesky', publishedAt: at(1, now) }];
+  assert.equal(rankForYou(bursts, { now, muted: new Set(['press:Anything']) }).length, 1);
+});

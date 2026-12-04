@@ -71,6 +71,25 @@ export const INTEREST = {
 /** How much the voice you keep opening is worth at full affinity. */
 export const VOICE_WEIGHT = 2;
 
+/**
+ * And how much the sort of thing you open is worth.
+ *
+ * Lower than the voice on purpose. There are five kinds and dozens of
+ * voices, so a kind is a much coarser statement about somebody: more than
+ * half the feed is chatter, and "you read chatter" is close to saying
+ * nothing. Who you read is the sharper signal and should stay the louder one.
+ */
+export const KIND_WEIGHT = 1.2;
+
+/** The kinds, said the way the chips above the feed say them. */
+const KIND_WORDS = {
+  beef: 'industry beef',
+  trailer: 'trailers',
+  review: 'reviews',
+  pod: 'podcasts',
+  buzz: 'chatter',
+};
+
 /** How much a taste match on the game's own features is worth. */
 export const TASTE_WEIGHT = 1.6;
 
@@ -127,6 +146,7 @@ export function scoreBurst(burst, context = {}) {
   const {
     now = Date.now(),
     affinity = new Map(),
+    kinds = new Map(),
     read = new Set(),
     interestIn = () => null,
     tasteOf = () => 0,
@@ -138,6 +158,8 @@ export function scoreBurst(burst, context = {}) {
   const voice = voiceOf(burst);
   const voiceScore = voice ? (affinity.get(voice) ?? 0) * VOICE_WEIGHT : 0;
 
+  const kindScore = burst?.kind ? (kinds.get(burst.kind) ?? 0) * KIND_WEIGHT : 0;
+
   const taste = Number.isFinite(tasteOf(burst)) ? tasteOf(burst) : 0;
   const tasteScore = taste * TASTE_WEIGHT;
 
@@ -145,9 +167,24 @@ export function scoreBurst(burst, context = {}) {
   const alreadyRead = burst?.link ? read.has(burst.link) : false;
 
   const score =
-    interestScore + voiceScore + tasteScore + fresh - (alreadyRead ? READ_PENALTY : 0);
+    interestScore +
+    voiceScore +
+    kindScore +
+    tasteScore +
+    fresh -
+    (alreadyRead ? READ_PENALTY : 0);
 
-  return { score, interest, interestScore, voice, voiceScore, taste: tasteScore, fresh, alreadyRead };
+  return {
+    score,
+    interest,
+    interestScore,
+    voice,
+    voiceScore,
+    kindScore,
+    taste: tasteScore,
+    fresh,
+    alreadyRead,
+  };
 }
 
 /**
@@ -184,6 +221,10 @@ export function reasonFor(burst, parts, gameName = null) {
     const name = voiceName(burst);
     if (name) return `You open ${name} a lot`;
   }
+  if ((parts.kindScore ?? 0) >= KIND_WEIGHT * 0.6) {
+    const words = KIND_WORDS[burst?.kind];
+    if (words) return `You open a lot of ${words}`;
+  }
   return null;
 }
 
@@ -204,7 +245,18 @@ export const PER_VOICE = 2;
  * on recency, so an unopinionated feed still reads as a feed.
  */
 export function rankForYou(bursts = [], context = {}) {
-  const scored = bursts.map((burst) => ({ burst, parts: scoreBurst(burst, context) }));
+  /*
+   * A voice turned down is gone from here and nowhere else.
+   *
+   * Dropped rather than sunk, because this one is not the app guessing: it
+   * is somebody having said, in as many words, stop showing me this. Top and
+   * Latest still carry every one of them and the muted list is visible and
+   * reversible, so nothing is actually taken away. That is the difference
+   * between a filter the reader set and a filter the app decided on.
+   */
+  const muted = context.muted ?? new Set();
+  const kept = muted.size === 0 ? bursts : bursts.filter((row) => !muted.has(voiceOf(row)));
+  const scored = kept.map((burst) => ({ burst, parts: scoreBurst(burst, context) }));
   scored.sort(
     (a, b) =>
       b.parts.score - a.parts.score ||
