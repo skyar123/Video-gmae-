@@ -2225,10 +2225,89 @@ async function youCanTurnAVoiceDown() {
 
 failures += await youCanTurnAVoiceDown();
 
+/*
+ * Saying more or less of this, where you are reading it.
+ *
+ * Saving was the only thing a card could do, and the only way to tell the
+ * feed it had got something wrong was a panel behind an icon at the top of
+ * the screen. An opinion is cheapest at the moment you have it.
+ *
+ * The undo is the part worth guarding. Turning a voice down takes the card
+ * out of For you in the same render, so an undo button inside that card
+ * unmounts before it can be pressed: the first version of this shipped a
+ * control nobody could ever reach. It lives outside the list now, and this
+ * presses it.
+ */
+async function aCardCanBeAnsweredBack() {
+  const label = 'A card can be answered back';
+  const context = await browser.newContext({ viewport: { width: 430, height: 1200 } });
+  const page = await context.newPage();
+  const problems = [];
+  page.on('pageerror', (error) => problems.push(String(error).slice(0, 110)));
+  let note = '';
+  const items = () => page.evaluate(() => document.querySelectorAll('li').length);
+  const stored = (key) =>
+    page.evaluate((name) => {
+      try {
+        return JSON.parse(localStorage.getItem(name) ?? 'null');
+      } catch {
+        return null;
+      }
+    }, key);
+  try {
+    await page.goto(`${BASE}/?read=goss`, { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(9000);
+
+    const more = page.locator('button[aria-label^="More like this"]');
+    const less = page.locator('button[aria-label^="Less like this"]');
+    if ((await more.count()) === 0) problems.push('no card offers More like this');
+    if ((await less.count()) === 0) problems.push('no card offers Less like this');
+
+    if ((await more.count()) > 0) {
+      await more.first().click();
+      await page.waitForTimeout(900);
+      const opens = (await stored('gossOpens')) ?? {};
+      if (Object.keys(opens).length === 0) problems.push('More like this taught the feed nothing');
+    }
+
+    if ((await less.count()) > 0) {
+      const before = await items();
+      await less.first().click();
+      await page.waitForTimeout(1200);
+      const muted = (await stored('gossMuted')) ?? [];
+      if (muted.length === 0) problems.push('Less like this muted nobody');
+      const after = await items();
+      if (!(after < before)) problems.push(`the muted voice stayed on the shelf: ${before} to ${after}`);
+
+      // The half that was unreachable the first time round.
+      const undo = page.locator('button').filter({ hasText: /^Undo$/ });
+      if ((await undo.count()) === 0) {
+        problems.push('no way to undo turning a voice down');
+      } else {
+        await undo.first().click();
+        await page.waitForTimeout(1200);
+        const left = (await stored('gossMuted')) ?? [];
+        if (left.length !== 0) problems.push(`undo left ${JSON.stringify(left)} muted`);
+        if ((await items()) !== before) problems.push('undo did not bring the stories back');
+      }
+      note = `more noted, less hid ${before - after}, undo restored`;
+    }
+    console.log(`${problems.length ? 'FAIL' : ' ok '} ${label.padEnd(32)} ${note}`);
+  } catch (error) {
+    problems.push(String(error).slice(0, 110));
+    console.log(`FAIL ${label.padEnd(32)} ${String(error).slice(0, 60)}`);
+  }
+  await context.close();
+  if (problems.length > 0) fail(label, problems.join('; '));
+  return problems.length > 0 ? 1 : 0;
+}
+
+failures += await aCardCanBeAnsweredBack();
+
 await browser.close();
 stop();
 
-const total = SURFACES.length + 23;
+const total = SURFACES.length + 24;
 if (failures > 0) {
   // Named, not just counted, so the last line of a truncated log still says
   // what to go and look at.

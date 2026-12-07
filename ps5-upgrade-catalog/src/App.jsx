@@ -7022,6 +7022,8 @@ function GossMedia({ burst, videoId, playing, onPlay, onStop }) {
 function GossCard({
   burst,
   reason,
+  onMore,
+  onLess,
   fresh,
   kept,
   onKeep,
@@ -7033,6 +7035,15 @@ function GossCard({
   onStop,
   onOpenGame,
 }) {
+  /*
+   * Whether this card has been given a "more", so the button can answer.
+   *
+   * There is deliberately no matching state for "less": muting a voice takes
+   * the card out of For you at once, so anything this component tried to say
+   * about it would unmount in the same breath. The undo for that lives in a
+   * banner outside the list, which is the only place it can survive.
+   */
+  const [said, setSaid] = useState(null);
   const kind = GOSS_KINDS[burst.kind] ?? GOSS_KINDS.buzz;
   const post = burst.source === 'Bluesky';
   const external = burst.externalLink ? hostOf(burst.externalLink) : null;
@@ -7113,11 +7124,13 @@ function GossCard({
               />
             )}
 
-            {/* pb-6 keeps the card's own content clear of the save button in
-                the bottom right corner. Without it a third line of headline
-                runs underneath it and is half readable, which on a feed of
-                three-line Bluesky posts is most of them. */}
-            <div className="min-w-0 flex-1 pb-6">
+            {/* The save button used to float in the bottom right corner, so
+                every card carried six units of blank space to keep a third
+                line of headline from running underneath it. On a feed where
+                most posts are three lines that was a hole in every card, and
+                two cards filled a phone. It lives in the footer row now and
+                the hole is gone. */}
+            <div className="min-w-0 flex-1">
               <p className="mb-0.5 truncate text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                 {post ? (burst.authorName ?? burst.author) : burst.source}
                 {burst.note && (
@@ -7297,29 +7310,70 @@ function GossCard({
         </div>
       </div>
 
-      {/* Put it aside rather than lose it.
-          
-          The feed turns over fast: three hundred things a day, sorted by heat
-          or by hour, and the long read somebody wanted is gone by the evening
-          under a pile of trailers. One tap keeps it, and the Saved chip
-          gathers them. It sits outside the card's own link for the reason the
-          card's other controls do: a button inside a link is neither. */}
-      {onKeep && (
+      {/*
+        * What you can do about a story, where you are reading it.
+        *
+        * Saving was the only thing a card could do, and the only way to tell
+        * the feed it had got something wrong was a panel behind an icon at
+        * the top. An opinion is cheapest at the moment you have it, which is
+        * here, with the thing you have an opinion about on screen.
+        *
+        * All three lift out of the headline's own layer, which stretches an
+        * invisible sheet over the whole card: anything that does not is
+        * underneath it and cannot be pressed at all.
+        */}
+      <div className="relative z-10 flex items-center gap-1.5 border-t border-slate-100 dark:border-slate-800 px-3 py-1.5">
         <button
-          type="button"
-          onClick={onKeep}
-          aria-pressed={Boolean(kept)}
-          aria-label={kept ? `Remove ${burst.title} from saved` : `Save ${burst.title} to read later`}
-          title={kept ? 'Saved to read' : 'Save to read later'}
-          className={`absolute bottom-2 right-2 z-10 inline-flex h-9 w-9 items-center justify-center rounded-full backdrop-blur transition-all duration-200 ease-spring active:scale-90 ${
-            kept
-              ? 'bg-indigo-600 text-white'
-              : 'bg-white/80 dark:bg-slate-800/80 text-slate-400 dark:text-slate-500 hover:text-indigo-500'
-          }`}
-        >
-          <Bookmark className={`h-4 w-4 ${kept ? 'fill-current' : ''}`} />
-        </button>
-      )}
+              type="button"
+              onClick={() => {
+                onMore?.(burst);
+                setSaid('more');
+              }}
+              aria-label={`More like this from ${voiceName(burst) ?? 'here'}`}
+              className={`inline-flex h-9 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition-colors sm:h-7 ${
+                said === 'more'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+              }`}
+            >
+              <ThumbsUp className="h-3.5 w-3.5" />
+              {said === 'more' ? 'Noted' : 'More'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onLess?.(burst);
+                setSaid('less');
+              }}
+              aria-label={`Less like this from ${voiceName(burst) ?? 'here'}`}
+              className="inline-flex h-9 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold text-slate-500 transition-colors hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 sm:h-7"
+            >
+              <ThumbsDown className="h-3.5 w-3.5" />
+              Less
+            </button>
+            <span className="flex-1" />
+            {onKeep && (
+              /* Put it aside rather than lose it. The feed turns over fast:
+                 three hundred things a day, and the long read somebody wanted
+                 is gone by evening under a pile of trailers. */
+              <button
+                type="button"
+                onClick={onKeep}
+                aria-pressed={Boolean(kept)}
+                aria-label={
+                  kept ? `Remove ${burst.title} from saved` : `Save ${burst.title} to read later`
+                }
+                title={kept ? 'Saved to read' : 'Save to read later'}
+                className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all duration-200 ease-spring active:scale-90 sm:h-7 sm:w-7 ${
+                  kept
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-400 dark:text-slate-500 hover:text-indigo-500'
+                }`}
+              >
+                <Bookmark className={`h-4 w-4 ${kept ? 'fill-current' : ''}`} />
+              </button>
+        )}
+      </div>
     </article>
   );
 }
@@ -7453,6 +7507,8 @@ function GossPanel({
   kindAffinity,
   muted,
   onToggleMuted,
+  onMore,
+  onLess,
   opens,
   interestIn,
 }) {
@@ -7495,6 +7551,15 @@ function GossPanel({
    */
   const [order, setOrder] = useState('you');
   const [tuningOpen, setTuningOpen] = useState(false);
+  /*
+   * The undo for turning a voice down, which cannot live on the card.
+   *
+   * Muting takes the card out of For you in the same render, so a button
+   * inside it would unmount before it could be pressed. Out here it outlives
+   * the thing it is about, which is the whole requirement: a mis-tap should
+   * never quietly cost somebody a writer they wanted.
+   */
+  const [muteNotice, setMuteNotice] = useState(null);
 
   /*
    * The Unread list holds still while you are reading it.
@@ -7820,11 +7885,46 @@ function GossPanel({
       )}
 
       <ul className="space-y-2">
+        {/* Sits where the level-up and finished-quest cards sit, for the
+            same reason: it has to be readable without covering what the
+            reader was looking at, and gone the moment it is dealt with. */}
+        {muteNotice?.voice && (
+          <li className="pointer-events-none fixed inset-x-3 bottom-[calc(3.5rem+var(--inset-bottom)+0.75rem)] z-40 list-none sm:inset-x-auto sm:right-4 sm:bottom-4 sm:max-w-sm">
+            <div className="animate-rise-in pointer-events-auto flex items-center gap-2 rounded-2xl bg-slate-900 dark:bg-slate-100 px-3 py-2 shadow-2xl">
+              <span className="min-w-0 flex-1 truncate text-xs font-medium text-white dark:text-slate-900">
+                {muteNotice.name ?? 'That voice'} is out of For you
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleMuted?.(muteNotice.voice);
+                  setMuteNotice(null);
+                }}
+                className="inline-flex h-9 shrink-0 items-center rounded-full px-3 text-xs font-bold text-indigo-300 dark:text-indigo-600 sm:h-7"
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                onClick={() => setMuteNotice(null)}
+                aria-label="Dismiss"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white/50 dark:text-slate-900/50 sm:h-7 sm:w-7"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </li>
+        )}
         {shown.map((burst) => (
           <li key={burst.link}>
             <GossCard
               burst={burst}
               reason={reasons.get(burst.link)}
+              onMore={onMore}
+              onLess={(row) => {
+                onLess?.(row);
+                setMuteNotice({ voice: voiceOf(row), name: voiceName(row) });
+              }}
               fresh={isFresh(burst)}
               kept={keptLinks.has(burst.link)}
               onKeep={() => onKeep(burst)}
@@ -8146,6 +8246,29 @@ function BriefingDrawer({
    * the feed is making from behaviour: it is an answer, and an answer should
    * not decay on its own the way an affinity does.
    */
+  /*
+   * "More like this", which is the same statement as having opened it.
+   *
+   * Counted into the same tally rather than given a weight of its own: a
+   * reader who taps it is saying they want more of this voice, and that is
+   * exactly what opening one of its stories says. Two channels for one
+   * meaning would only mean having to keep them in step for ever.
+   */
+  const boostVoice = useCallback((burst) => {
+    const voice = voiceOf(burst);
+    if (!voice) return;
+    setGossOpens((previous) => {
+      const next = { ...previous, [voice]: (previous[voice] ?? 0) + 1 };
+      try {
+        localStorage.setItem(GOSS_OPENS_KEY, JSON.stringify(next));
+      } catch {
+        // Without storage it holds for the visit, which is the whole of the
+        // value while somebody is actually reading.
+      }
+      return next;
+    });
+  }, []);
+
   const toggleMutedVoice = useCallback((voice) => {
     if (!voice) return;
     setMutedVoices((previous) => {
@@ -8316,6 +8439,8 @@ function BriefingDrawer({
               kindAffinity={gossKindAffinity}
               muted={mutedVoices}
               onToggleMuted={toggleMutedVoice}
+              onMore={boostVoice}
+              onLess={(burst) => toggleMutedVoice(voiceOf(burst))}
               opens={gossOpens}
               interestIn={interestIn}
             />
