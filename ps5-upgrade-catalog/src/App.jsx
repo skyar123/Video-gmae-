@@ -96,6 +96,7 @@ import { priceStanding } from '../api/standing.mjs';
 import gamesData from './games.json';
 import { playsOnPortal, PORTAL_CAVEAT } from './portal.js';
 import { affinityFrom, rankForYou, rankWithReasons, voiceOf, voiceName } from './goss-rank.js';
+import { duelsFor, verdictFrom, tallyFrom } from './duel.js';
 import { evictStoreRows } from './store-cache.js';
 import creatorsData from './creators.json';
 
@@ -5148,6 +5149,154 @@ function CharacterSheet({
  * form is the thing the old mood sheet got wrong: it asked the reader to do
  * the work before it would do any.
  */
+/**
+ * "Which would you rather play?"
+ *
+ * The same question the guided sheet asks in words, asked with two covers
+ * instead. Picking one game over another is a sharper signal than a thumb on
+ * one game alone, and because the pair is built so the two differ in exactly
+ * one named way, the tap is readable: see src/duel.js for how a pair is
+ * chosen and why it is never about genre.
+ *
+ * The feature is never named before the choice. Saying "which of these has
+ * the pixel-art look" would be asking the question and supplying the answer,
+ * and what comes back would be a reading comprehension score rather than a
+ * preference. It is named afterwards, in the summary, where it is the app
+ * showing its working rather than leading the witness.
+ */
+function DuelRound({ pairs, onAnswer, onClose, describe }) {
+  /*
+   * Fixed on mount, like the guided questions and for the same reason: every
+   * answer changes which pairs are worth showing, so walking a list that
+   * re-derives under you skips one per answer.
+   */
+  /*
+   * Fixed on mount, like the guided questions and for the same reason: every
+   * answer changes which pairs are worth showing, so walking a list that
+   * re-derives under you skips one per answer.
+   *
+   * Sides are shuffled here, and that is not cosmetic. duelsFor always puts
+   * the game that has the feature first, so without this the answer is
+   * always the left-hand card: eight taps down one side and the profile has
+   * eight yeses nobody meant. Shuffled once per round rather than per render
+   * so the covers do not swap under a thumb already moving.
+   */
+  const [run] = useState(() =>
+    pairs.map((pair) => (Math.random() < 0.5 ? { ...pair, flipped: true } : pair)),
+  );
+  const [at, setAt] = useState(0);
+  const [taken, setTaken] = useState([]);
+  const pair = run[at] ?? null;
+  const done = pair === null;
+
+  const pick = (game) => {
+    const verdict = verdictFrom(pair, game.id);
+    if (verdict) {
+      onAnswer([verdict.feature], verdict.verdict);
+      setTaken((previous) => [...previous, verdict]);
+    }
+    setAt((previous) => previous + 1);
+  };
+
+  const lines = tallyFrom(taken, describe);
+
+  return (
+    <ModalSheet labelledBy="duel-title" onClose={onClose}>
+      <div className="p-6 sm:p-8">
+        <h2 id="duel-title" className="pr-10 text-2xl font-bold text-slate-900 dark:text-slate-50">
+          Rather play?
+        </h2>
+        <p className="mt-1.5 pr-10 text-sm leading-relaxed text-slate-500 dark:text-slate-400">
+          Two games, one tap. Each pair differs in one particular way, and
+          which one you go for tells the picks more than a thumbs up on either
+          would.
+        </p>
+
+        {done ? (
+          <div className="mt-6 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 px-4 py-5">
+            <Sparkles className="h-6 w-6 text-indigo-500" />
+            <p className="mt-2 text-sm font-semibold text-indigo-900 dark:text-indigo-100">
+              {run.length === 0
+                ? 'No pairs to put up just yet.'
+                : lines.length === 0
+                  ? 'Nothing taken, since you skipped them all.'
+                  : `Taken. ${lines.length} ${lines.length === 1 ? 'thing' : 'things'} learned.`}
+            </p>
+            {lines.length > 0 && (
+              /* What it took from the round, in the reader's own terms. A
+                 feed of picks that cannot say why it changed is one nobody
+                 can correct. */
+              <ul className="mt-2 space-y-1">
+                {lines.map((line, index) => (
+                  <li
+                    key={`${line.feature}-${index}`}
+                    className="text-xs leading-relaxed text-indigo-700 dark:text-indigo-300"
+                  >
+                    {line.words}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {run.length === 0 && (
+              <p className="mt-1 text-xs leading-relaxed text-indigo-700 dark:text-indigo-300">
+                Pairs need two well-regarded games of the same kind that differ
+                in one way, and both still unrated by you. Rate a few and more
+                open up.
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="mt-4 inline-flex items-center gap-2 rounded-full bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-transform duration-200 ease-spring active:scale-95 hover:bg-indigo-500"
+            >
+              {lines.length > 0 ? 'See the picks' : 'Back to the picks'}
+            </button>
+          </div>
+        ) : (
+          <>
+            <p className="mt-6 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              {at + 1} of {run.length}
+            </p>
+
+            {/* Keyed so the pair animates in rather than the covers swapping
+                under the reader's finger. */}
+            <div key={pair.feature} className="animate-rise-in mt-2 grid grid-cols-2 gap-3">
+              {(pair.flipped ? [pair.b, pair.a] : [pair.a, pair.b]).map((game) => (
+                <button
+                  key={game.id}
+                  type="button"
+                  onClick={() => pick(game)}
+                  className="group overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-left transition-transform duration-200 ease-spring active:scale-95 hover:border-indigo-400"
+                >
+                  <CoverArt game={game} className="aspect-[3/4] w-full object-cover" width={320} />
+                  <span className="block px-2.5 py-2">
+                    <span className="line-clamp-2 text-sm font-bold leading-snug text-slate-900 dark:text-slate-50">
+                      {game.title}
+                    </span>
+                    <span className="mt-0.5 block truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {game.genre}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* Skipping is not the same as picking at random, and treating it
+                as one is how a round ends up with answers nobody gave. */}
+            <button
+              type="button"
+              onClick={() => setAt((previous) => previous + 1)}
+              className="mt-3 w-full rounded-xl px-4 py-2 text-sm font-medium text-slate-500 dark:text-slate-400 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              No strong feeling
+            </button>
+          </>
+        )}
+      </div>
+    </ModalSheet>
+  );
+}
+
 function GuidedQuestions({ questions, answers, answered, onAnswer, onClose }) {
   /*
    * The run is fixed when the sheet opens, and stepped through.
@@ -8609,6 +8758,7 @@ export default function App() {
   const [activeStoreGame, setActiveStoreGame] = useState(null);
   const [geniusOpen, setGeniusOpen] = useState(false);
   const [questionsOpen, setQuestionsOpen] = useState(false);
+  const [duelOpen, setDuelOpen] = useState(false);
   const [sheetOpenCharacter, setSheetOpenCharacter] = useState(false);
   const [questDone, setQuestDone] = useState(null);
   const [leveledTo, setLeveledTo] = useState(null);
@@ -9601,6 +9751,29 @@ export default function App() {
       }),
     [geniusResult.taste, featureAnswers],
   );
+
+  /*
+   * The same gap the questions look for, put as two covers instead.
+   *
+   * `asked` is every feature already answered, in words or in covers, so the
+   * two never ask the same thing twice. `skip` is every game the reader has
+   * an opinion about: a duel between two games you have already rated is a
+   * memory test, not a question.
+   */
+  const duelPairs = useMemo(() => {
+    const opinionated = new Set([
+      ...ratings.keys(),
+      ...backlog.keys(),
+      ...library,
+      ...wishlist,
+      ...hidden,
+    ]);
+    return duelsFor(gamesData, geniusResult.taste, {
+      limit: 8,
+      asked: new Set(Object.keys(featureAnswers)),
+      skip: opinionated,
+    });
+  }, [geniusResult.taste, featureAnswers, ratings, backlog, library, wishlist, hidden]);
 
   /*
    * After `questions` on purpose: a quest to decide how you feel about a
@@ -10609,7 +10782,23 @@ export default function App() {
       <header
         ref={barRef}
         style={{ paddingTop: 'calc(var(--inset-top) + var(--bar-pad))' }}
-        className={`gutter sticky top-0 z-20 transition-[padding] duration-300 ease-swift ${
+        /*
+         * Not sticky while the filter sheet is open.
+         *
+         * The sheet renders inside this bar, which makes the bar 976px tall
+         * on an 874px screen. A sticky element taller than the viewport is
+         * pinned at the top and never moves, so everything past the fold is
+         * unreachable: scrolling the page ten thousand pixels left the "Show
+         * N games" button sitting at 906, off the bottom, for ever. Reported
+         * as a button that cannot be pressed, and it could not.
+         *
+         * Letting the bar scroll away while the sheet is open is the small
+         * fix. The chips go with it, which is fine: they are part of the
+         * panel you are already reading.
+         */
+        className={`gutter z-20 transition-[padding] duration-300 ease-swift ${
+          sheetOpen ? 'relative' : 'sticky top-0'
+        } ${
           filters.view === 'feed'
             ? 'feed-header absolute inset-x-0 border-b-0 bg-transparent'
             : 'border-b border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 backdrop-blur'
@@ -11075,7 +11264,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={clearFilters}
-                        className="shrink-0 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                        className="-my-2.5 inline-flex shrink-0 items-center py-2.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                       >
                         Clear all
                       </button>
@@ -11421,10 +11610,24 @@ export default function App() {
                   is actually looking at it. Rating a dozen games one at a
                   time works and takes a dozen games. */}
               <div className="mt-2.5 flex flex-wrap gap-2">
+                {/* Covers rather than words, for the same gap. Offered only
+                    when there are pairs to put up: a button that opens on
+                    "nothing to show" is a button that taught the reader not
+                    to press it. */}
+                {duelPairs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setDuelOpen(true)}
+                    className="inline-flex h-9 items-center gap-2 rounded-full bg-indigo-600 px-3.5 text-xs font-semibold text-white sm:h-7 transition-transform duration-200 ease-spring active:scale-95 hover:bg-indigo-500"
+                  >
+                    <Gamepad2 className="h-3.5 w-3.5" />
+                    Rather play?
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setQuestionsOpen(true)}
-                  className="inline-flex h-9 items-center gap-2 rounded-full bg-indigo-600 px-3.5 text-xs font-semibold text-white sm:h-7 transition-transform duration-200 ease-spring active:scale-95 hover:bg-indigo-500"
+                  className="inline-flex h-9 items-center gap-2 rounded-full bg-white/70 dark:bg-slate-900/50 px-3.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 sm:h-7 transition-transform duration-200 ease-spring active:scale-95 hover:bg-white"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   Answer a few questions instead
@@ -11622,6 +11825,15 @@ export default function App() {
             set('collection', 'genius');
           }}
           onClose={() => setSheetOpenCharacter(false)}
+        />
+      )}
+
+      {duelOpen && (
+        <DuelRound
+          pairs={duelPairs}
+          onAnswer={answerFeature}
+          onClose={() => setDuelOpen(false)}
+          describe={describeFeature}
         />
       )}
 

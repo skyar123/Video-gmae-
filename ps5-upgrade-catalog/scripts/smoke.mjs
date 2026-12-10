@@ -2304,10 +2304,94 @@ async function aCardCanBeAnsweredBack() {
 
 failures += await aCardCanBeAnsweredBack();
 
+/*
+ * "Which would you rather play?"
+ *
+ * A thumbs-up on one game says you liked it and leaves open why. Picking one
+ * cover over another, where the pair was built so the two differ in exactly
+ * one named way, says which way. It writes into the same answers the guided
+ * questions write into, so the picks change immediately.
+ *
+ * Its own context: a round leaves answers in storage, and every other check
+ * here shares one browser context, so letting those escape would quietly
+ * re-rank their For you shelves.
+ */
+async function aDuelTeachesThePicks() {
+  const label = 'A duel teaches the picks';
+  const context = await browser.newContext({ viewport: { width: 430, height: 1200 } });
+  const page = await context.newPage();
+  const problems = [];
+  page.on('pageerror', (error) => problems.push(String(error).slice(0, 110)));
+  let note = '';
+  const answers = () =>
+    page.evaluate(() => {
+      try {
+        return JSON.parse(localStorage.getItem('featureAnswers') ?? '{}');
+      } catch {
+        return {};
+      }
+    });
+  try {
+    await page.goto(`${BASE}/?view=genius`, { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(5000);
+
+    const open = page.locator('button').filter({ hasText: 'Rather play?' });
+    if ((await open.count()) === 0) {
+      problems.push('no way in to a round from the For you shelf');
+    } else {
+      await open.first().click();
+      await page.waitForTimeout(1500);
+
+      const covers = page.locator('div.grid.grid-cols-2 > button');
+      const shown = await covers.count();
+      if (shown !== 2) problems.push(`a pair should be two covers, got ${shown}`);
+
+      // Both halves have to be real games, or the pair teaches nothing.
+      const titles = await covers.allInnerTexts();
+      if (titles.some((text) => text.trim().length === 0)) {
+        problems.push('a cover came up with no game on it');
+      }
+
+      const before = Object.keys(await answers()).length;
+      await covers.first().click();
+      await page.waitForTimeout(1200);
+      const after = Object.keys(await answers()).length;
+      if (after !== before + 1) {
+        problems.push(`one tap should teach one thing, went from ${before} to ${after}`);
+      }
+
+      // Through to the end, where it says what it took.
+      for (let round = 0; round < 10; round += 1) {
+        const next = page.locator('div.grid.grid-cols-2 > button').first();
+        if ((await next.count()) === 0) break;
+        await next.click();
+        await page.waitForTimeout(450);
+      }
+      await page.waitForTimeout(900);
+      const said = await page.evaluate(() =>
+        [...document.querySelectorAll('li')]
+          .map((n) => n.textContent.trim())
+          .filter((t) => /^You (went for|passed on) /.test(t)),
+      );
+      if (said.length === 0) problems.push('the round ended without saying what it learned');
+      note = `${Object.keys(await answers()).length} answers, ${said.length} explained`;
+    }
+    console.log(`${problems.length ? 'FAIL' : ' ok '} ${label.padEnd(32)} ${note}`);
+  } catch (error) {
+    problems.push(String(error).slice(0, 110));
+    console.log(`FAIL ${label.padEnd(32)} ${String(error).slice(0, 60)}`);
+  }
+  await context.close();
+  if (problems.length > 0) fail(label, problems.join('; '));
+  return problems.length > 0 ? 1 : 0;
+}
+
+failures += await aDuelTeachesThePicks();
+
 await browser.close();
 stop();
 
-const total = SURFACES.length + 24;
+const total = SURFACES.length + 25;
 if (failures > 0) {
   // Named, not just counted, so the last line of a truncated log still says
   // what to go and look at.

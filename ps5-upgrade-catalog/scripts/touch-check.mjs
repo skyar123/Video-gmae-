@@ -89,7 +89,15 @@ const SURFACES = [
   ['goss', '/?read=goss'],
   ['upcoming', '/?read=upcoming'],
   // Opened by a tap rather than a link, so the check has to do the tapping.
-  ['filters', '/?mode=grid&view=all', { open: 'button[aria-label="Filters"]' }],
+  /*
+   * With the Portal switch on, which is the configuration this is used in.
+   *
+   * It matters more than it looks: the Portal caveat is three lines, and
+   * those three lines are what take the filter sheet from 852px to 917px on
+   * an 874px screen. Swept without it, the sheet fits, nothing is pinned
+   * past the fold, and the unreachable apply button never shows up.
+   */
+  ['filters', '/?mode=grid&view=all&portal=1', { open: 'button[aria-label="Filters"]' }],
   ['character', '/?mode=grid&view=all', { open: 'button[aria-label^="Level "]' }],
   /*
    * A game's own page, which nothing here opened until it turned out to be
@@ -210,6 +218,29 @@ const measure = ({ minHeight, minWidth }) => {
    * a grid that loads more as you go, and reports every shelf in the app as
    * broken. Padding is the thing that is either right or wrong.
    */
+  /*
+   * Nothing pinned may be taller than the screen.
+   *
+   * A sticky or fixed box that does not fit is pinned where it is and never
+   * moves, so whatever hangs off the bottom can never be scrolled to. The
+   * filter sheet renders inside the top bar, which made that bar 976px tall
+   * on an 874px screen: the "Show N games" button sat at 906 and stayed
+   * there through ten thousand pixels of scrolling. Reported as a button
+   * that could not be pressed, which is exactly what it was.
+   */
+  const pinned = [];
+  for (const node of document.querySelectorAll('header, nav, aside, div, section, form')) {
+    const style = getComputedStyle(node);
+    if (style.position !== 'sticky' && style.position !== 'fixed') continue;
+    const box = node.getBoundingClientRect();
+    if (box.height <= window.innerHeight + 1) continue;
+    // A pinned box that scrolls inside itself can still reach its own end.
+    if (/auto|scroll/.test(style.overflowY)) continue;
+    pinned.push(
+      `${node.tagName.toLowerCase()} is ${Math.round(box.height)}px ${style.position} in a ${window.innerHeight}px screen`,
+    );
+  }
+
   const nav = document.querySelector('nav[aria-label="Sections"]');
   const navBox = nav ? nav.getBoundingClientRect() : null;
   const navHeight = navBox ? navBox.height : 0;
@@ -244,6 +275,8 @@ const measure = ({ minHeight, minWidth }) => {
     }
   }
   return {
+    pinned: pinned.slice(0, 2),
+    pinnedCount: pinned.length,
     short: short.slice(0, 2),
     shortCount: short.length,
     // Anything wider than the screen is a horizontal-scroll bug on a phone.
@@ -313,6 +346,7 @@ for (const phone of PHONES) {
   if (result.overflow > 0) problems.push(`scrolls ${result.overflow}px sideways`);
   if (!result.hasNav) problems.push('no section nav');
   if (result.shortCount > 0) problems.push(result.short.join('; '));
+  if (result.pinnedCount > 0) problems.push(result.pinned.join('; '));
   for (const hit of result.tooSmall) {
     problems.push(`"${hit.label}" is ${hit.height}x${hit.width}`);
   }
