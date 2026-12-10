@@ -91,6 +91,11 @@ const SURFACES = [
   // Opened by a tap rather than a link, so the check has to do the tapping.
   ['filters', '/?mode=grid&view=all', { open: 'button[aria-label="Filters"]' }],
   ['character', '/?mode=grid&view=all', { open: 'button[aria-label^="Level "]' }],
+  /*
+   * A game's own page, which nothing here opened until it turned out to be
+   * the one screen with content stranded under the navigation.
+   */
+  ['game', '/?mode=grid&view=curated', { open: 'main h2, main h3, section h2, section h3' }],
 ];
 
 const server = spawn('node', ['scripts/serve-local.mjs', '--port', String(PORT)], {
@@ -192,8 +197,55 @@ const measure = ({ minHeight, minWidth }) => {
       width: Math.round(box.width),
     });
   }
+  /*
+   * Any scrolling box that runs under the navigation has to pad for it.
+   *
+   * This is the invariant a game page broke: its sheet padded by the home
+   * indicator alone, 34px, under a 91px bar, so the last 91px of every game
+   * page was unreachable. Four things straddled the bar at the end of the
+   * scroll and two were completely behind it.
+   *
+   * Stated as padding rather than as "is anything covered right now",
+   * because the obvious version of that counts everything below the fold on
+   * a grid that loads more as you go, and reports every shelf in the app as
+   * broken. Padding is the thing that is either right or wrong.
+   */
   const nav = document.querySelector('nav[aria-label="Sections"]');
+  const navBox = nav ? nav.getBoundingClientRect() : null;
+  const navHeight = navBox ? navBox.height : 0;
+  const short = [];
+  if (navBox) {
+    for (const node of document.querySelectorAll('div, aside, main, section, ul')) {
+      const style = getComputedStyle(node);
+      /*
+       * Only boxes that scroll on their own, and only those that reach under
+       * the bar. The page itself is not one of them: it scrolls in the
+       * window, its main already pads, and counting it reported the feed,
+       * whose slides are sized to stop above the bar and are perfectly fine.
+       */
+      if (!/auto|scroll/.test(style.overflowY)) continue;
+      if (node.scrollHeight - node.clientHeight < 80) continue;
+      /*
+       * A paged scroller is not a list. The feed snaps one slide to the
+       * screen at a time and each slide lays its own content out clear of
+       * the bar, so asking it to pad underneath would be asking it to leave
+       * a strip of nothing at the bottom of every slide.
+       */
+      if (style.scrollSnapType && style.scrollSnapType !== 'none') continue;
+      const box = node.getBoundingClientRect();
+      if (box.height === 0) continue;
+      if (box.bottom < navBox.top + 2) continue;
+      const pad = Number.parseFloat(style.paddingBottom) || 0;
+      if (pad + 1 < navHeight) {
+        short.push(
+          `${node.tagName.toLowerCase()} pads ${Math.round(pad)}px under a ${Math.round(navHeight)}px nav`,
+        );
+      }
+    }
+  }
   return {
+    short: short.slice(0, 2),
+    shortCount: short.length,
     // Anything wider than the screen is a horizontal-scroll bug on a phone.
     overflow: doc.scrollWidth - doc.clientWidth,
     tooSmall,
@@ -238,10 +290,29 @@ for (const phone of PHONES) {
     await page.waitForTimeout(900);
   }
 
+  /*
+   * To the end of whatever is actually scrolling, before measuring.
+   *
+   * A drawer and a sheet scroll inside themselves, so scrolling the window
+   * moves nothing and the last item is never reached.
+   */
+  await page.evaluate(() => {
+    let deepest = null;
+    for (const node of document.querySelectorAll('div, aside, section, main, ul')) {
+      if (!/auto|scroll/.test(getComputedStyle(node).overflowY)) continue;
+      if (node.scrollHeight - node.clientHeight < 120) continue;
+      deepest = node;
+    }
+    if (deepest) deepest.scrollTop = deepest.scrollHeight;
+    else window.scrollTo(0, document.documentElement.scrollHeight);
+  });
+  await page.waitForTimeout(1200);
+
   const result = await page.evaluate(measure, { minHeight: MIN_HEIGHT, minWidth: MIN_WIDTH });
   const problems = [];
   if (result.overflow > 0) problems.push(`scrolls ${result.overflow}px sideways`);
   if (!result.hasNav) problems.push('no section nav');
+  if (result.shortCount > 0) problems.push(result.short.join('; '));
   for (const hit of result.tooSmall) {
     problems.push(`"${hit.label}" is ${hit.height}x${hit.width}`);
   }

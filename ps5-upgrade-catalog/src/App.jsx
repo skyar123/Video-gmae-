@@ -1618,7 +1618,20 @@ function ModalSheet({ labelledBy, onClose, children }) {
         // The content scrolls inside the sheet rather than the backdrop
         // scrolling behind it, which is what stops iOS rubber-banding the page
         // under an open dialog.
-        className="panel-scroll relative max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white dark:bg-slate-900 pb-[var(--inset-bottom)] shadow-2xl animate-sheet-up sm:my-auto sm:max-h-[90dvh] sm:max-w-3xl sm:rounded-2xl sm:pb-0 sm:animate-pop-in"
+        /*
+        * pb-nav, not just the home indicator.
+        *
+        * This padded by var(--inset-bottom) alone, 34px, while the bottom
+        * navigation is 91px tall and sits above the sheet at the same z. So
+        * the last 91px of every game page was behind the nav: scrolled all
+        * the way to the end, four things straddled the bar and two were
+        * completely underneath it, with no way to reach them.
+        *
+        * pb-nav keys off the pointer rather than the width, which is the
+        * right test here: the nav is touch-only and shows at every width,
+        * so an sm: rule would have left a touch tablet with the same hole.
+        */
+        className="panel-scroll pb-nav relative max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white dark:bg-slate-900 shadow-2xl animate-sheet-up sm:my-auto sm:max-h-[90dvh] sm:max-w-3xl sm:rounded-2xl sm:animate-pop-in"
       >
         {/* Grab handle: the standard way out of a sheet on a phone. */}
         <div
@@ -2035,7 +2048,7 @@ function PricePanel({ game, live, offer = null }) {
         href={storeLink(game)}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-indigo-600 dark:text-indigo-300 hover:underline"
+        className="-my-2 inline-flex shrink-0 items-center gap-1 py-2 text-sm font-medium text-indigo-600 dark:text-indigo-300 hover:underline"
       >
         Store
         <ArrowUpRight className="h-3.5 w-3.5" />
@@ -3213,7 +3226,7 @@ function WatchPanel({ game, favourites, onToggleFavourite }) {
                   onClick={() => onToggleFavourite(entry.handle)}
                   aria-pressed={favourites.has(entry.handle)}
                   aria-label={`${favourites.has(entry.handle) ? 'Unstar' : 'Star'} ${entry.creator.name}`}
-                  className={`shrink-0 rounded p-1 transition-transform duration-200 ease-spring active:scale-90 ${
+                  className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded transition-transform duration-200 ease-spring active:scale-90 sm:h-7 sm:w-7 ${
                     favourites.has(entry.handle)
                       ? 'text-amber-500'
                       : 'text-slate-300 dark:text-slate-600 hover:text-slate-500'
@@ -3258,7 +3271,7 @@ function WatchPanel({ game, favourites, onToggleFavourite }) {
       <button
         type="button"
         onClick={() => setShowAll((open) => !open)}
-        className="mt-3 text-xs font-medium text-indigo-600 dark:text-indigo-300 hover:underline"
+        className="mt-3 inline-flex min-h-[2.25rem] items-center text-xs font-medium text-indigo-600 dark:text-indigo-300 hover:underline"
       >
         {showAll
           ? 'Hide'
@@ -3274,7 +3287,7 @@ function WatchPanel({ game, favourites, onToggleFavourite }) {
                 target="_blank"
                 rel="noopener noreferrer"
                 title={`${creator.identity}: ${creator.note}`}
-                className="inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-xs text-slate-600 dark:text-slate-300 transition-colors hover:bg-slate-200"
+                className="inline-flex h-9 items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 px-3 text-xs text-slate-600 dark:text-slate-300 transition-colors hover:bg-slate-200 sm:h-7"
               >
                 {creator.name}
                 <ArrowUpRight className="h-3 w-3" />
@@ -3366,7 +3379,7 @@ function GameNews({ title }) {
           type="button"
           onClick={() => setQueerOnly(value)}
           aria-pressed={queerOnly === value}
-          className={`rounded-full px-2.5 py-1 text-xs font-medium transition-all duration-200 ease-spring active:scale-95 ${
+          className={`h-9 rounded-full px-3 text-xs font-medium transition-all duration-200 ease-spring active:scale-95 sm:h-7 ${
             queerOnly === value
               ? 'bg-violet-600 text-white'
               : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
