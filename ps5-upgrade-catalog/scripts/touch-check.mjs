@@ -125,13 +125,20 @@ const browser = await chromium.launch({ args: ['--no-sandbox'] });
  * page under test is whatever was cached on some earlier run rather than the
  * build this check just made. That mistake has been made in this repo before.
  */
-const context = await browser.newContext({
-  viewport: { width: 390, height: 844 },
-  deviceScaleFactor: 2,
-  hasTouch: true,
-  isMobile: true,
-  serviceWorkers: 'block',
-});
+/*
+ * Two phones, because one of them was the wrong one.
+ *
+ * This swept 390x844, an iPhone 13, and the phone actually in use is an
+ * iPhone 16 Pro at 402x874. Twelve more pixels of width sounds like nothing
+ * and is exactly the margin a row of chips either fits in or does not, so a
+ * check that only ever saw the narrower screen could pass while the real one
+ * spilled. The taller screen matters for the opposite reason: more of a list
+ * is on screen at once, so more of it can collide with the nav.
+ */
+const PHONES = [
+  { name: 'iPhone 13', width: 390, height: 844, scale: 2 },
+  { name: 'iPhone 16 Pro', width: 402, height: 874, scale: 3 },
+];
 
 /**
  * Everything a thumb can hit, with what is wrong with it.
@@ -196,7 +203,17 @@ const measure = ({ minHeight, minWidth }) => {
 };
 
 const failed = [];
-for (const [name, url, options] of SURFACES) {
+for (const phone of PHONES) {
+  const context = await browser.newContext({
+    viewport: { width: phone.width, height: phone.height },
+    deviceScaleFactor: phone.scale,
+    hasTouch: true,
+    isMobile: true,
+    serviceWorkers: 'block',
+  });
+  console.log(`\n${phone.name}, ${phone.width}x${phone.height}`);
+
+  for (const [name, url, options] of SURFACES) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message.slice(0, 80)));
@@ -231,20 +248,25 @@ for (const [name, url, options] of SURFACES) {
   for (const message of errors) problems.push(`threw: ${message}`);
 
   if (problems.length > 0) {
-    failed.push(`${name}: ${problems.join('; ')}`);
+    failed.push(`${phone.name} ${name}: ${problems.join('; ')}`);
     console.error(`FAIL ${name.padEnd(10)} ${problems.join('; ')}`);
   } else {
     console.log(` ok  ${name.padEnd(10)} no overflow, every target >= ${MIN_HEIGHT}px, nav present`);
   }
   await page.close();
+  }
+  await context.close();
 }
 
 await browser.close();
 stop();
 
+const total = SURFACES.length * PHONES.length;
 if (failed.length > 0) {
-  console.error(`\n${failed.length} of ${SURFACES.length} screens have problems:`);
+  console.error(`\n${failed.length} of ${total} screens have problems:`);
   for (const line of failed) console.error(`  ${line}`);
   process.exit(1);
 }
-console.log(`\nall ${SURFACES.length} screens pass on a touch phone at 390px`);
+console.log(
+  `\nall ${total} screens pass on ${PHONES.map((phone) => phone.name).join(' and ')}`,
+);

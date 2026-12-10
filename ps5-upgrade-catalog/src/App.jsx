@@ -1596,7 +1596,16 @@ function ModalSheet({ labelledBy, onClose, children }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-sm animate-fade-in sm:items-center sm:p-4"
+      /*
+        * h-[100dvh] as well as inset-0, which is not belt and braces.
+        *
+        * On iOS a fixed element's bottom:0 resolves against the large
+        * viewport, the one with Safari's toolbar hidden. With the toolbar
+        * showing, the bottom of this box is behind it, and because the sheet
+        * is bottom-aligned that is exactly where its buttons are. dvh is the
+        * visible height, so the sheet ends where the screen does.
+        */
+      className="fixed inset-0 z-50 flex h-[100dvh] items-end justify-center bg-slate-900/50 backdrop-blur-sm animate-fade-in sm:items-center sm:p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -8373,7 +8382,15 @@ function BriefingDrawer({
   const active = tab === 'upcoming' ? upcoming : goss;
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-modal="true" aria-label="News and releases">
+    <div
+      /* h-[100dvh] for the same reason as the modal sheet: inset-0 alone is
+         the toolbar-hidden height on iOS, so the foot of the drawer, and the
+         end of the list inside it, sit behind Safari's toolbar. */
+      className="fixed inset-0 z-40 flex h-[100dvh] justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-label="News and releases"
+    >
       <button
         type="button"
         aria-label="Close"
