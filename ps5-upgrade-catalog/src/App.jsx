@@ -98,6 +98,7 @@ import { playsOnPortal, PORTAL_CAVEAT } from './portal.js';
 import { affinityFrom, rankForYou, rankWithReasons, voiceOf, voiceName } from './goss-rank.js';
 import { duelsFor, verdictFrom, tallyFrom } from './duel.js';
 import { pickFor } from './tonight.js';
+import { deckFor, swipeFrom, SWIPES } from './deck.js';
 import { evictStoreRows } from './store-cache.js';
 import creatorsData from './creators.json';
 
@@ -5253,6 +5254,207 @@ function CharacterSheet({
  * showing its working rather than leading the witness.
  */
 /**
+ * A stack of covers, gone through quickly.
+ *
+ * The duels ask which of two you would rather play, which is sharper and
+ * slower. This is the blunt instrument beside it: one game, yes or no, next.
+ * The recommender's worst state is an empty one and the fastest way out is a
+ * lot of cheap opinions.
+ *
+ * Swipes and buttons both, and the buttons are not a fallback: a swipe is
+ * invisible to anybody using a keyboard or a screen reader, and undiscoverable
+ * to everybody else until they try it. The buttons are the interface; the
+ * swipe is the shortcut for people who already know it is there.
+ */
+function SwipeDeck({ games, onVerdict, onClose }) {
+  const [run] = useState(() => games);
+  const [at, setAt] = useState(0);
+  const [taken, setTaken] = useState(0);
+  const [drag, setDrag] = useState(null);
+  const from = useRef(null);
+  const game = run[at] ?? null;
+  const done = game === null;
+
+  const decide = (kind) => {
+    if (kind && game) {
+      onVerdict(game, kind);
+      setTaken((previous) => previous + 1);
+    }
+    setDrag(null);
+    from.current = null;
+    setAt((previous) => previous + 1);
+  };
+
+  /*
+   * The drag is followed on the window, not on the card.
+   *
+   * The obvious version takes pointer capture on the card and reads
+   * React's onPointerMove and onPointerUp. It does not work: the capture
+   * provokes a pointercancel immediately after the press, so the card
+   * jumped back to nothing before the first move and no swipe ever
+   * registered, while the buttons beside it worked perfectly. Window
+   * listeners are what the sheet's own drag-to-dismiss already uses, and
+   * they have none of that.
+   *
+   * The travel is kept in a local rather than in state, because the end of
+   * the gesture needs the last position and a state read inside these
+   * listeners is whatever it was when they were created.
+   */
+  const onPointerDown = (event) => {
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let last = { dx: 0, dy: 0 };
+    from.current = true;
+    setDrag(last);
+
+    const stop = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onAbort);
+      from.current = null;
+    };
+    const onMove = (move) => {
+      last = { dx: move.clientX - startX, dy: move.clientY - startY };
+      setDrag(last);
+    };
+    const onEnd = () => {
+      stop();
+      const direction = swipeFrom(last.dx, last.dy);
+      setDrag(null);
+      /*
+       * A drag that did not travel far enough springs back rather than
+       * counting. Most drags on a card are somebody scrolling, and a
+       * verdict read out of a wobble is an opinion nobody gave.
+       */
+      if (direction) decide(SWIPES[direction]);
+    };
+    const onAbort = () => {
+      stop();
+      setDrag(null);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onAbort);
+  };
+
+  const leaning = drag ? swipeFrom(drag.dx, drag.dy) : null;
+
+  return (
+    <ModalSheet labelledBy="deck-title" onClose={onClose}>
+      <div className="p-6 sm:p-8">
+        <h2 id="deck-title" className="pr-10 text-2xl font-bold text-slate-900 dark:text-slate-50">
+          Quick run
+        </h2>
+        <p className="mt-1.5 pr-10 text-sm leading-relaxed text-slate-500 dark:text-slate-400">
+          Yes, no, or save it for later. Flick the cover or use the buttons.
+          Every answer goes straight into the picks.
+        </p>
+
+        {done ? (
+          <div className="mt-6 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 px-4 py-5">
+            <Sparkles className="h-6 w-6 text-indigo-500" />
+            <p className="mt-2 text-sm font-semibold text-indigo-900 dark:text-indigo-100">
+              {run.length === 0
+                ? 'Nothing left to go through: you have said something about all of these.'
+                : taken === 0
+                  ? 'Nothing taken, since you skipped the lot.'
+                  : `${taken} ${taken === 1 ? 'answer' : 'answers'} in. The picks have been worked out again.`}
+            </p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="mt-4 inline-flex items-center gap-2 rounded-full bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-transform duration-200 ease-spring active:scale-95 hover:bg-indigo-500"
+            >
+              {taken > 0 ? 'See the picks' : 'Back to the picks'}
+            </button>
+          </div>
+        ) : (
+          <>
+            <p className="mt-6 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              {at + 1} of {run.length}
+            </p>
+
+            <div
+              key={game.id}
+              onPointerDown={onPointerDown}
+              style={
+                drag
+                  ? {
+                      transform: `translate(${drag.dx}px, ${drag.dy}px) rotate(${drag.dx / 22}deg)`,
+                      transition: 'none',
+                    }
+                  : undefined
+              }
+              className="flick-card animate-rise-in mt-2 select-none overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 transition-transform duration-200 ease-spring"
+            >
+              <div className="relative">
+                <CoverArt game={game} className="aspect-[3/4] w-full object-cover" width={420} />
+                {/* What the flick is about to do, while it is still undoable. */}
+                {leaning && (
+                  <span
+                    className={`absolute left-3 top-3 rounded-full px-3 py-1 text-xs font-black uppercase tracking-wide text-white ${
+                      leaning === 'right'
+                        ? 'bg-emerald-600'
+                        : leaning === 'left'
+                          ? 'bg-rose-600'
+                          : 'bg-indigo-600'
+                    }`}
+                  >
+                    {leaning === 'right' ? 'Yes' : leaning === 'left' ? 'No' : 'Saved'}
+                  </span>
+                )}
+              </div>
+              <div className="px-3 py-2.5">
+                <p className="text-base font-bold leading-snug text-slate-900 dark:text-slate-50">
+                  {game.title}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{game.genre}</p>
+              </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => decide('disliked')}
+                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-slate-200 dark:bg-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-100 transition-transform duration-200 ease-spring active:scale-95"
+              >
+                <ThumbsDown className="h-4 w-4" />
+                No
+              </button>
+              <button
+                type="button"
+                onClick={() => decide('wishlisted')}
+                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 text-sm font-semibold text-indigo-700 dark:text-indigo-300 transition-transform duration-200 ease-spring active:scale-95"
+              >
+                <Heart className="h-4 w-4" />
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => decide('liked')}
+                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-sm font-semibold text-white transition-transform duration-200 ease-spring active:scale-95"
+              >
+                <ThumbsUp className="h-4 w-4" />
+                Yes
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => decide(null)}
+              className="mt-3 w-full rounded-xl px-4 py-2 text-sm font-medium text-slate-500 dark:text-slate-400 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              Not sure, next
+            </button>
+          </>
+        )}
+      </div>
+    </ModalSheet>
+  );
+}
+
+/**
  * One game to play now, instead of nine thousand to browse.
  *
  * Two taps of context and then a single answer, with the reason and a way to
@@ -8993,6 +9195,7 @@ export default function App() {
   const [questionsOpen, setQuestionsOpen] = useState(false);
   const [duelOpen, setDuelOpen] = useState(false);
   const [tonightOpen, setTonightOpen] = useState(false);
+  const [deckOpen, setDeckOpen] = useState(false);
   const [sheetOpenCharacter, setSheetOpenCharacter] = useState(false);
   const [questDone, setQuestDone] = useState(null);
   const [leveledTo, setLeveledTo] = useState(null);
@@ -10819,6 +11022,21 @@ export default function App() {
     [catalogPool, hidden, filters.portal],
   );
 
+  /*
+   * The quick-run stack: games with nothing said about them yet.
+   *
+   * Built from the same pool the evening picker uses, so a Portal reader is
+   * never asked to judge a game they cannot play.
+   */
+  const deckGames = useMemo(
+    () =>
+      deckFor(tonightPool, {
+        limit: 20,
+        exclude: new Set([...ratings.keys(), ...backlog.keys(), ...library, ...wishlist]),
+      }),
+    [tonightPool, ratings, backlog, library, wishlist],
+  );
+
   const saleCount = useMemo(
     () => catalogPool.filter((game) => byTitle.get(game.title)?.price?.discountPercent > 0).length,
     [catalogPool, byTitle],
@@ -11898,6 +12116,18 @@ export default function App() {
                     Rather play?
                   </button>
                 )}
+                {/* The blunt one beside the sharp one: a stack of covers,
+                    yes or no, next. Offered only when there is a stack. */}
+                {deckGames.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setDeckOpen(true)}
+                    className="inline-flex h-9 items-center gap-2 rounded-full bg-white/70 dark:bg-slate-900/50 px-3.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 sm:h-7 transition-transform duration-200 ease-spring active:scale-95 hover:bg-white"
+                  >
+                    <Rows3 className="h-3.5 w-3.5" />
+                    Quick run
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setQuestionsOpen(true)}
@@ -12099,6 +12329,17 @@ export default function App() {
             set('collection', 'genius');
           }}
           onClose={() => setSheetOpenCharacter(false)}
+        />
+      )}
+
+      {deckOpen && (
+        <SwipeDeck
+          games={deckGames}
+          onVerdict={(game, kind) => {
+            if (kind === 'wishlisted') saveGame(game, 'wishlist');
+            else rateGame(game.id, kind === 'liked' ? 'like' : 'dislike');
+          }}
+          onClose={() => setDeckOpen(false)}
         />
       )}
 

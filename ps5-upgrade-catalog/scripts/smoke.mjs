@@ -2560,10 +2560,105 @@ async function aPickForTonight() {
 
 failures += await aPickForTonight();
 
+/*
+ * A stack of covers, gone through quickly.
+ *
+ * Both halves are checked because they fail independently, and did: the
+ * buttons worked from the first try while the swipe was dead for three
+ * rounds of debugging. The cover is an <img>, an image is draggable by
+ * default, and pressing one and moving starts the browser's own
+ * drag-and-drop, which cancels the pointer two pixels in. Nothing about
+ * that is visible from the buttons passing.
+ */
+async function aQuickRunThroughCovers() {
+  const label = 'A quick run through covers';
+  const context = await browser.newContext({ viewport: { width: 430, height: 1200 } });
+  const page = await context.newPage();
+  const problems = [];
+  page.on('pageerror', (error) => problems.push(String(error).slice(0, 110)));
+  let note = '';
+  const showing = () =>
+    page.evaluate(() => {
+      const title = document.querySelector('p.text-base.font-bold');
+      return title ? title.textContent.trim() : null;
+    });
+  const verdicts = () =>
+    page.evaluate(() => {
+      try {
+        return Object.keys(JSON.parse(localStorage.getItem('ratings') ?? '{}')).length;
+      } catch {
+        return 0;
+      }
+    });
+  try {
+    await page.goto(`${BASE}/?view=genius`, { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(5000);
+
+    const open = page.locator('button').filter({ hasText: 'Quick run' });
+    if ((await open.count()) === 0) {
+      problems.push('no way in from the For you shelf');
+    } else {
+      await open.first().click();
+      await page.waitForTimeout(1500);
+
+      const first = await showing();
+      if (!first) problems.push('the deck opened with no card on it');
+
+      // The buttons, which are the interface and not a fallback.
+      await page.locator('button').filter({ hasText: /^Yes$/ }).first().click();
+      await page.waitForTimeout(900);
+      if ((await showing()) === first) problems.push('saying yes did not move the stack on');
+      if ((await verdicts()) === 0) problems.push('saying yes recorded nothing');
+
+      // And the flick, which fails for entirely separate reasons.
+      const before = await showing();
+      const box = await page.evaluate(() => {
+        const card = document.querySelector('.flick-card');
+        if (!card) return null;
+        const r = card.getBoundingClientRect();
+        return { x: r.x, y: r.y, w: r.width, h: r.height };
+      });
+      if (!box) {
+        problems.push('no card to flick');
+      } else {
+        await page.mouse.move(box.x + box.w / 2, box.y + box.h / 2);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.w / 2 + 170, box.y + box.h / 2, { steps: 8 });
+        await page.mouse.up();
+        await page.waitForTimeout(900);
+        if ((await showing()) === before) problems.push('a flick right did nothing');
+
+        // A wobble is somebody scrolling, not a verdict.
+        const held = await showing();
+        const again = await page.evaluate(() => {
+          const r = document.querySelector('.flick-card').getBoundingClientRect();
+          return { x: r.x, y: r.y, w: r.width, h: r.height };
+        });
+        await page.mouse.move(again.x + again.w / 2, again.y + again.h / 2);
+        await page.mouse.down();
+        await page.mouse.move(again.x + again.w / 2 + 25, again.y + again.h / 2, { steps: 4 });
+        await page.mouse.up();
+        await page.waitForTimeout(800);
+        if ((await showing()) !== held) problems.push('a 25px wobble counted as a verdict');
+      }
+      note = `${first} then flicked on, ${await verdicts()} recorded`;
+    }
+    console.log(`${problems.length ? 'FAIL' : ' ok '} ${label.padEnd(32)} ${note}`);
+  } catch (error) {
+    problems.push(String(error).slice(0, 110));
+    console.log(`FAIL ${label.padEnd(32)} ${String(error).slice(0, 60)}`);
+  }
+  await context.close();
+  if (problems.length > 0) fail(label, problems.join('; '));
+  return problems.length > 0 ? 1 : 0;
+}
+
+failures += await aQuickRunThroughCovers();
+
 await browser.close();
 stop();
 
-const total = SURFACES.length + 27;
+const total = SURFACES.length + 28;
 if (failures > 0) {
   // Named, not just counted, so the last line of a truncated log still says
   // what to go and look at.

@@ -322,3 +322,33 @@ input[type='search']::-webkit-search-decoration {
     user-select: text;
   }
 }
+
+/*
+ * A card you flick through, and everything inside it.
+ *
+ * touch-action is not inherited, and the browser reads it from the element
+ * actually under the finger. Setting it on the card alone leaves the cover
+ * image at auto, so Chromium decides the gesture is a scroll and fires
+ * pointercancel before the first move: the card springs back and no swipe
+ * ever registers, while the buttons beside it work perfectly. That is a
+ * long way to chase, so it is written down here.
+ */
+.flick-card,
+.flick-card * {
+  touch-action: none;
+}
+
+/*
+ * And nothing inside it is draggable or hittable on its own.
+ *
+ * The cover is an <img>, and an image is draggable by default: pressing one
+ * and moving starts the browser's own drag-and-drop, which cancels the
+ * pointer a couple of pixels in. The sequence is pointerdown, one
+ * pointermove, pointercancel, and the swipe is dead before it starts, on a
+ * desktop as much as a phone. The card is the only thing that needs to hear
+ * a pointer here, so nothing else is given one.
+ */
+.flick-card * {
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
