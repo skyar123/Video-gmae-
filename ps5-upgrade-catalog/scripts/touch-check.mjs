@@ -104,6 +104,13 @@ const SURFACES = [
    * the one screen with content stranded under the navigation.
    */
   ['game', '/?mode=grid&view=curated', { open: 'main h2, main h3, section h2, section h3' }],
+  /*
+   * The two sheets that exist to be answered. Both put their answers at the
+   * foot of a tall sheet, which is exactly where the nav is, so neither can
+   * be taken on trust from the shelf that opens it.
+   */
+  ['quick run', '/?view=genius', { open: 'button:has-text("Quick run")' }],
+  ['tonight', '/?view=genius', { open: 'button:has-text("What should I play tonight?")' }],
 ];
 
 const server = spawn('node', ['scripts/serve-local.mjs', '--port', String(PORT)], {
@@ -295,6 +302,23 @@ for (const phone of PHONES) {
     hasTouch: true,
     isMobile: true,
     serviceWorkers: 'block',
+  });
+  /*
+   * The home indicator, which the browser does not emulate.
+   *
+   * Playwright reports env(safe-area-inset-bottom) as 0, so the nav measured
+   * 57px tall here and 91px on the phone in your hand. Every screen in this
+   * sweep was therefore checked against a nav a third shorter than the real
+   * one, and the quick run passed with its three answers 4px above a nav
+   * edge that does not exist. Forcing the inset is what turned that into a
+   * failure.
+   */
+  await context.addInitScript(() => {
+    const rule = document.createElement('style');
+    rule.textContent = ':root{--inset-bottom:34px !important;}';
+    const attach = () => document.head.appendChild(rule);
+    if (document.head) attach();
+    else document.addEventListener('DOMContentLoaded', attach);
   });
   console.log(`\n${phone.name}, ${phone.width}x${phone.height}`);
 

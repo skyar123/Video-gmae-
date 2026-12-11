@@ -2655,10 +2655,106 @@ async function aQuickRunThroughCovers() {
 
 failures += await aQuickRunThroughCovers();
 
+/**
+ * The answers are on screen when the deck opens, on a phone.
+ *
+ * Separate from the check above because that one runs at 430x1200, where
+ * nothing is ever buried, and because the touch sweep measures after
+ * scrolling to the end, where nothing is buried either. The bug lived in the
+ * gap between the two: a 3:4 cover is 472px tall on a 402-wide phone, which
+ * put Yes, Save and No at 816 with the navigation starting at 783. The sheet
+ * padded correctly, scrolled correctly, and opened showing a game with no
+ * visible way to answer it, on the one screen whose entire purpose is
+ * answering quickly.
+ *
+ * The home indicator is forced in, because the browser reports
+ * env(safe-area-inset-bottom) as 0 and the real nav is 91px, not 57.
+ */
+async function theDeckShowsItsAnswersWithoutScrolling() {
+  const label = 'The quick run opens answerable';
+  const phones = [
+    { name: 'iPhone 13', width: 390, height: 844 },
+    { name: 'iPhone 16 Pro', width: 402, height: 874 },
+  ];
+  const problems = [];
+  let note = '';
+  try {
+    for (const phone of phones) {
+      const context = await browser.newContext({
+        viewport: { width: phone.width, height: phone.height },
+        hasTouch: true,
+        isMobile: true,
+      });
+      await context.addInitScript(() => {
+        const rule = document.createElement('style');
+        rule.textContent = ':root{--inset-bottom:34px !important;}';
+        const attach = () => document.head.appendChild(rule);
+        if (document.head) attach();
+        else document.addEventListener('DOMContentLoaded', attach);
+      });
+      const page = await context.newPage();
+      page.on('pageerror', (error) => problems.push(String(error).slice(0, 110)));
+      await page.goto(`${BASE}/?view=genius`, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(5000);
+      const open = page.locator('button').filter({ hasText: 'Quick run' });
+      if ((await open.count()) === 0) {
+        problems.push(`${phone.name}: no way in from the For you shelf`);
+        await context.close();
+        continue;
+      }
+      await open.first().click();
+      await page.waitForTimeout(1500);
+      const seen = await page.evaluate(() => {
+        const bar = [...document.querySelectorAll('nav')].find(
+          (node) => getComputedStyle(node).position === 'fixed',
+        );
+        const card = document.querySelector('.flick-card');
+        const sheet = card ? card.closest('.panel-scroll') : null;
+        if (!bar || !sheet) return null;
+        const answers = [...sheet.querySelectorAll('button')]
+          .filter((node) => /^(Yes|No|Save|Not sure)/i.test(node.innerText.trim()))
+          .map((node) => ({
+            text: node.innerText.replace(/\s+/g, ' ').trim().slice(0, 16),
+            bottom: Math.round(node.getBoundingClientRect().bottom),
+          }));
+        return {
+          navTop: Math.round(bar.getBoundingClientRect().top),
+          scrolled: Math.round(sheet.scrollTop),
+          answers,
+        };
+      });
+      if (!seen) {
+        problems.push(`${phone.name}: no deck or no navigation to measure against`);
+      } else if (seen.answers.length === 0) {
+        problems.push(`${phone.name}: the deck opened with no answers on it`);
+      } else {
+        // Nothing may be scrolled to reach: it has to be there on opening.
+        const buried = seen.answers.filter((answer) => answer.bottom > seen.navTop);
+        for (const answer of buried) {
+          problems.push(
+            `${phone.name}: "${answer.text}" ends at ${answer.bottom}, under a nav starting at ${seen.navTop}`,
+          );
+        }
+        const lowest = Math.max(...seen.answers.map((answer) => answer.bottom));
+        note += `${note ? ', ' : ''}${phone.name} ${seen.navTop - lowest}px clear`;
+      }
+      await context.close();
+    }
+    console.log(`${problems.length ? 'FAIL' : ' ok '} ${label.padEnd(32)} ${note}`);
+  } catch (error) {
+    problems.push(String(error).slice(0, 110));
+    console.log(`FAIL ${label.padEnd(32)} ${String(error).slice(0, 60)}`);
+  }
+  if (problems.length > 0) fail(label, problems.join('; '));
+  return problems.length > 0 ? 1 : 0;
+}
+
+failures += await theDeckShowsItsAnswersWithoutScrolling();
+
 await browser.close();
 stop();
 
-const total = SURFACES.length + 28;
+const total = SURFACES.length + 29;
 if (failures > 0) {
   // Named, not just counted, so the last line of a truncated log still says
   // what to go and look at.

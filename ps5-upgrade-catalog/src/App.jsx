@@ -5389,7 +5389,20 @@ function SwipeDeck({ games, onVerdict, onClose }) {
               className="flick-card animate-rise-in mt-2 select-none overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 transition-transform duration-200 ease-spring"
             >
               <div className="relative">
-                <CoverArt game={game} className="aspect-[3/4] w-full object-cover" width={420} />
+                {/*
+                    Capped against the viewport, not only shaped by a ratio.
+                    At 3:4 the cover is 472px tall on a 402-wide phone, which
+                    put the Yes/Save/No row at 816 with the nav starting at
+                    783: the three answers this screen exists for opened
+                    underneath the navigation, reachable only by scrolling a
+                    sheet that gives no sign it scrolls. The cap lets the art
+                    crop instead of the answers disappearing.
+                */}
+                <CoverArt
+                  game={game}
+                  className="aspect-[3/4] max-h-[32dvh] w-full object-cover"
+                  width={420}
+                />
                 {/* What the flick is about to do, while it is still undoable. */}
                 {leaning && (
                   <span
@@ -11787,7 +11800,15 @@ export default function App() {
                   key={chip.key}
                   type="button"
                   onClick={chip.clear}
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-transform duration-200 ease-spring active:scale-95 ${
+                  /*
+                   * Taller than it looks, by the same trick the other small
+                   * controls here use: py-1 made a 24px target on a 28px
+                   * floor of 36, and this is the control you press to undo a
+                   * filter you did not mean to set. The negative margin
+                   * gives the padding back to the row, so the bar keeps its
+                   * height and the thumb gets 40px against a 36px floor.
+                   */
+                  className={`-my-2 inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-3 text-xs font-medium transition-transform duration-200 ease-spring active:scale-95 ${
                     searching && chip.key !== 'q'
                       ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 line-through decoration-slate-400/60'
                       : 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
