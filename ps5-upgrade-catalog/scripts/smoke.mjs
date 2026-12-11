@@ -2388,10 +2388,94 @@ async function aDuelTeachesThePicks() {
 
 failures += await aDuelTeachesThePicks();
 
+/*
+ * Asking after the trailer, which is when somebody has an opinion.
+ *
+ * The heart and the no sit on the rail and mostly go unpressed: scrolling is
+ * free and saying something is a decision. The moment a trailer finishes is
+ * the one moment the opinion exists, so that is when it is worth asking.
+ *
+ * Driven by seeking to the end rather than waiting one out: a PlayStation
+ * trailer is thirty to seventy megabytes and this suite is slow enough.
+ * The curated feed is used because its first slide is the same game every
+ * time; trending reorders itself, and half the time its first game has no
+ * trailer at all, which makes for a check that passes by not running.
+ */
+async function aTrailerAsksWhatYouThought() {
+  const label = 'A trailer asks what you thought';
+  const context = await browser.newContext({ viewport: { width: 430, height: 1200 } });
+  const page = await context.newPage();
+  const problems = [];
+  page.on('pageerror', (error) => problems.push(String(error).slice(0, 110)));
+  let note = '';
+  const asking = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('span')].some((n) => /Seen enough/.test(n.textContent)),
+    );
+  try {
+    await page.goto(`${BASE}/?mode=feed&view=curated`, { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(11000);
+
+    const playing = await page.evaluate(() => {
+      const video = document.querySelector('video');
+      return video ? { duration: video.duration } : null;
+    });
+    if (!playing || !Number.isFinite(playing.duration)) {
+      problems.push('no trailer on the first slide, so this proves nothing');
+    } else {
+      if (await asking()) problems.push('it asked before the trailer had run');
+
+      await page.evaluate(() => {
+        const video = document.querySelector('video');
+        video.currentTime = video.duration - 0.2;
+      });
+      await page.waitForTimeout(3000);
+      if (!(await asking())) {
+        problems.push('the trailer ran through and nothing was asked');
+      } else {
+        const labels = await page.evaluate(() => {
+          const el = [...document.querySelectorAll('span')].find((n) =>
+            /Seen enough/.test(n.textContent),
+          );
+          return [...el.parentElement.querySelectorAll('button')].map(
+            (n) => n.textContent.trim() || n.getAttribute('aria-label'),
+          );
+        });
+        // Half a question is worse than none: a heart with no opposite is
+        // what the main feed shipped with for months.
+        if (!labels.includes('Want it')) problems.push('no way to say yes');
+        if (!labels.includes('Not for me')) problems.push('no way to say no');
+
+        await page.locator('button').filter({ hasText: 'Not for me' }).first().click();
+        await page.waitForTimeout(1200);
+        const rated = await page.evaluate(() => {
+          try {
+            return Object.values(JSON.parse(localStorage.getItem('ratings') ?? '{}'));
+          } catch {
+            return [];
+          }
+        });
+        if (!rated.includes('dislike')) problems.push('saying no recorded nothing');
+        if (await asking()) problems.push('it kept asking after being answered');
+        note = `asked after ${Math.round(playing.duration)}s, ${labels.length} ways to answer`;
+      }
+    }
+    console.log(`${problems.length ? 'FAIL' : ' ok '} ${label.padEnd(32)} ${note}`);
+  } catch (error) {
+    problems.push(String(error).slice(0, 110));
+    console.log(`FAIL ${label.padEnd(32)} ${String(error).slice(0, 60)}`);
+  }
+  await context.close();
+  if (problems.length > 0) fail(label, problems.join('; '));
+  return problems.length > 0 ? 1 : 0;
+}
+
+failures += await aTrailerAsksWhatYouThought();
+
 await browser.close();
 stop();
 
-const total = SURFACES.length + 25;
+const total = SURFACES.length + 26;
 if (failures > 0) {
   // Named, not just counted, so the last line of a truncated log still says
   // what to go and look at.

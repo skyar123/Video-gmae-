@@ -1446,8 +1446,38 @@ function TrailerPlayer({
   controls = !muted,
   loop = muted,
   className,
+  onWatched,
 }) {
   const videoRef = useRef(null);
+  const watched = useRef(false);
+
+  /*
+   * Said once, the first time the playhead reaches the end.
+   *
+   * Not the `ended` event, which a feed slide never fires: it loops, so the
+   * video restarts instead of ending and the listener waits for ever. The
+   * first pass finishing is the moment somebody has actually seen the thing,
+   * whether it then loops or stops.
+   */
+  useEffect(() => {
+    const element = videoRef.current;
+    if (!element || !onWatched) return undefined;
+    watched.current = false;
+    const check = () => {
+      if (watched.current) return;
+      const { currentTime, duration } = element;
+      if (!Number.isFinite(duration) || duration <= 0) return;
+      if (currentTime < duration - 0.4) return;
+      watched.current = true;
+      onWatched();
+    };
+    element.addEventListener('timeupdate', check);
+    element.addEventListener('ended', check);
+    return () => {
+      element.removeEventListener('timeupdate', check);
+      element.removeEventListener('ended', check);
+    };
+  }, [onWatched, video]);
 
   /**
    * Muting is set on the element rather than left to the attribute. React
@@ -3589,6 +3619,22 @@ function FeedSlide({
   const slideRef = useRef(null);
   const [centred, setCentred] = useState(false);
 
+  /*
+   * Asked once, after the trailer has run through.
+   *
+   * The heart and the no button are already on the rail, and mostly go
+   * unpressed: scrolling is free and saying something is a decision. The
+   * moment after a trailer finishes is the one moment somebody definitely
+   * has an opinion, so that is when it is worth asking for.
+   *
+   * Once per slide, and never again once answered or waved away. A feed
+   * that keeps asking is a feed people learn to scroll past.
+   */
+  const [asked, setAsked] = useState(false);
+  const [answered, setAnswered] = useState(false);
+  const onWatched = useCallback(() => setAsked(true), []);
+  const showPrompt = asked && !answered && actions;
+
   useEffect(() => {
     const element = slideRef.current;
     if (!element) return undefined;
@@ -3766,6 +3812,7 @@ function FeedSlide({
                   video={trailer}
                   poster={src}
                   muted={muted}
+                  onWatched={onWatched}
                   // A feed slide loops and never shows the browser's own
                   // controls, whether or not the sound is on.
                   controls={false}
@@ -3844,6 +3891,46 @@ function FeedSlide({
                 </span>
               )}
             </div>
+
+            {showPrompt && (
+              /* Above the title rather than over it: the point is to catch
+                 an opinion, not to cover the thing it is about. */
+              <div className="animate-rise-in mb-2 flex flex-wrap items-center gap-2 rounded-2xl bg-black/55 px-3 py-2 backdrop-blur">
+                <span className="text-xs font-semibold text-white/90">Seen enough?</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!wishlisted) onToggleWishlist();
+                    setAnswered(true);
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-3 text-xs font-bold text-slate-900 transition-transform duration-200 ease-spring active:scale-95"
+                >
+                  <Heart className={`h-3.5 w-3.5 ${wishlisted ? 'fill-current' : ''}`} />
+                  Want it
+                </button>
+                {onRate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRate('dislike');
+                      setAnswered(true);
+                    }}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-3 text-xs font-bold text-white transition-transform duration-200 ease-spring active:scale-95"
+                  >
+                    <ThumbsDown className="h-3.5 w-3.5" />
+                    Not for me
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAnswered(true)}
+                  aria-label="Dismiss"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white/60 transition-transform duration-200 ease-spring active:scale-95"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
 
             <h2 className="text-3xl font-bold leading-tight text-white drop-shadow sm:text-5xl">
               {game.title}
@@ -11383,6 +11470,14 @@ export default function App() {
               }
               muted={feedMuted}
               onToggleMuted={toggleFeedMuted}
+              /* The no, which this feed alone was not passing. The slide has
+                 drawn a thumbs-down since it was written and guards it on
+                 onRate being present, so on the main feed it has never once
+                 appeared: there was a heart and no way to say the opposite.
+                 The trailer prompt wants it too, or it can only ask half a
+                 question. */
+              verdict={ratings.get(game.id)}
+              onRate={(value) => rateGame(game.id, value)}
               onToggleWishlist={() => saveGame(game, 'wishlist')}
               onOpen={() => openGame(game)}
             />
