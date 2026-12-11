@@ -97,6 +97,7 @@ import gamesData from './games.json';
 import { playsOnPortal, PORTAL_CAVEAT } from './portal.js';
 import { affinityFrom, rankForYou, rankWithReasons, voiceOf, voiceName } from './goss-rank.js';
 import { duelsFor, verdictFrom, tallyFrom } from './duel.js';
+import { pickFor } from './tonight.js';
 import { evictStoreRows } from './store-cache.js';
 import creatorsData from './creators.json';
 
@@ -5251,6 +5252,151 @@ function CharacterSheet({
  * preference. It is named afterwards, in the summary, where it is the app
  * showing its working rather than leading the witness.
  */
+/**
+ * One game to play now, instead of nine thousand to browse.
+ *
+ * Two taps of context and then a single answer, with the reason and a way to
+ * ask again. The whole point is that it ends in a decision: a list of forty
+ * things that suit your evening is the problem, not the answer.
+ *
+ * It never claims to know a running time, because nothing in this app does:
+ * there is no playtime field in the write-ups, the store mirror or the price
+ * service. "A bit" and "a proper run" are read off the kind of game, which
+ * is a judgement the sheet states rather than a measurement it implies.
+ */
+function TonightSheet({ games, taste, featuresOf, onOpen, onClose }) {
+  const [sitting, setSitting] = useState('any');
+  const [mood, setMood] = useState(null);
+  const [passed, setPassed] = useState(() => new Set());
+
+  const result = pickFor({ games, sitting, mood, taste, featuresOf, exclude: passed });
+
+  /* Changing the question starts the answer over: the games passed on under
+     "a bit, cosy" were passed on for that, not for whatever is asked next. */
+  const ask = (next) => {
+    next();
+    setPassed(new Set());
+  };
+
+  const choices = [
+    ['any', 'However long'],
+    ['short', 'Just a bit'],
+    ['long', 'A proper run'],
+  ];
+  const moods = [
+    [null, 'Anything'],
+    ['cozy', 'Cosy'],
+    ['social', 'With people'],
+    ['graphics', 'Something to look at'],
+  ];
+
+  return (
+    <ModalSheet labelledBy="tonight-title" onClose={onClose}>
+      <div className="p-6 sm:p-8">
+        <h2 id="tonight-title" className="pr-10 text-2xl font-bold text-slate-900 dark:text-slate-50">
+          What tonight?
+        </h2>
+        <p className="mt-1.5 pr-10 text-sm leading-relaxed text-slate-500 dark:text-slate-400">
+          One answer, not a shelf. Nothing here knows how long a game takes,
+          so the first question is about the kind of thing you want rather
+          than the clock.
+        </p>
+
+        <div className="mt-4 flex flex-wrap gap-1.5">
+          {choices.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => ask(() => setSitting(value))}
+              aria-pressed={sitting === value}
+              className={`h-9 rounded-full px-3 text-xs font-semibold transition-all duration-200 ease-spring active:scale-95 sm:h-7 ${
+                sitting === value
+                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {moods.map(([value, label]) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => ask(() => setMood(value))}
+              aria-pressed={mood === value}
+              className={`h-9 rounded-full px-3 text-xs font-medium transition-all duration-200 ease-spring active:scale-95 sm:h-7 ${
+                mood === value
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {result ? (
+          <div key={result.game.id} className="animate-rise-in mt-4">
+            <button
+              type="button"
+              onClick={() => onOpen(result.game)}
+              className="flex w-full gap-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 text-left transition-transform duration-200 ease-spring active:scale-[0.99]"
+            >
+              <CoverArt
+                game={result.game}
+                className="h-28 w-20 shrink-0 rounded-xl object-cover"
+                width={200}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block text-base font-bold leading-snug text-slate-900 dark:text-slate-50">
+                  {result.game.title}
+                </span>
+                <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">
+                  {result.game.genre}
+                </span>
+                <span className="mt-1.5 block text-xs leading-relaxed text-indigo-600 dark:text-indigo-300">
+                  {result.why.join(' · ')}
+                </span>
+              </span>
+            </button>
+
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => onOpen(result.game)}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-indigo-600 text-sm font-semibold text-white transition-transform duration-200 ease-spring active:scale-95"
+              >
+                <CirclePlay className="h-4 w-4" />
+                Have a look
+              </button>
+              <button
+                type="button"
+                onClick={() => setPassed((previous) => new Set(previous).add(result.game.id))}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-100 transition-transform duration-200 ease-spring active:scale-95"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Something else
+              </button>
+            </div>
+          </div>
+        ) : (
+          /* Nothing rather than a weak pick: on a narrow enough ask any
+             picker will produce something nobody wants, and from the outside
+             that is indistinguishable from a good answer. */
+          <div className="mt-4 rounded-2xl bg-slate-100 dark:bg-slate-800/60 px-4 py-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            {passed.size > 0
+              ? 'That is everything that fits. Widen it, or start again with a different mood.'
+              : 'Nothing in the written-up games fits that combination. Try a different mood, or however long.'}
+          </div>
+        )}
+      </div>
+    </ModalSheet>
+  );
+}
+
 function DuelRound({ pairs, onAnswer, onClose, describe }) {
   /*
    * Fixed on mount, like the guided questions and for the same reason: every
@@ -8846,6 +8992,7 @@ export default function App() {
   const [geniusOpen, setGeniusOpen] = useState(false);
   const [questionsOpen, setQuestionsOpen] = useState(false);
   const [duelOpen, setDuelOpen] = useState(false);
+  const [tonightOpen, setTonightOpen] = useState(false);
   const [sheetOpenCharacter, setSheetOpenCharacter] = useState(false);
   const [questDone, setQuestDone] = useState(null);
   const [leveledTo, setLeveledTo] = useState(null);
@@ -10655,6 +10802,23 @@ export default function App() {
   // browsed, or switching to Coming soon would read every other chip as zero.
   const catalogPool = catalog;
 
+  /*
+   * What the evening picker may choose from.
+   *
+   * The written-up games, because those are the ones with a genre worth
+   * reading a sitting off and a write-up to open. Minus anything hidden, and
+   * minus what a Portal cannot stream when that is how the reader plays:
+   * answering "what tonight" with a game they cannot start is the one answer
+   * that is worse than no answer.
+   */
+  const tonightPool = useMemo(
+    () =>
+      catalogPool.filter(
+        (game) => !hidden.has(game.id) && (!filters.portal || playsOnPortal(game)),
+      ),
+    [catalogPool, hidden, filters.portal],
+  );
+
   const saleCount = useMemo(
     () => catalogPool.filter((game) => byTitle.get(game.title)?.price?.discountPercent > 0).length,
     [catalogPool, byTitle],
@@ -11532,6 +11696,21 @@ export default function App() {
               </span>
             </p>
           )}
+          {/* One answer instead of a shelf, on the shelf whose whole job is
+              answering. Always here, not only on a cold start: deciding what
+              to play tonight does not get easier once the picks are good. */}
+          {filters.collection === 'genius' && !searching && (
+            <button
+              type="button"
+              onClick={() => setTonightOpen(true)}
+              className="mb-3 flex w-full items-center gap-2 rounded-xl bg-slate-900 dark:bg-slate-100 px-3 py-2.5 text-left text-sm font-semibold text-white dark:text-slate-900 transition-transform duration-200 ease-spring active:scale-[0.99]"
+            >
+              <CirclePlay className="h-4 w-4 shrink-0" />
+              <span className="flex-1">What should I play tonight?</span>
+              <ChevronRight className="h-4 w-4 shrink-0 opacity-60" />
+            </button>
+          )}
+
           {filters.collection === 'genius' && geniusIsPersonalized && !searching ? (
             <GeniusPanel
               picks={geniusPicks}
@@ -11920,6 +12099,19 @@ export default function App() {
             set('collection', 'genius');
           }}
           onClose={() => setSheetOpenCharacter(false)}
+        />
+      )}
+
+      {tonightOpen && (
+        <TonightSheet
+          games={tonightPool}
+          taste={geniusResult.taste}
+          featuresOf={featuresOf}
+          onOpen={(game) => {
+            setTonightOpen(false);
+            openGame(game);
+          }}
+          onClose={() => setTonightOpen(false)}
         />
       )}
 

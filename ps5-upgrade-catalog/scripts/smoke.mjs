@@ -1968,7 +1968,15 @@ async function theFeedStartsQuietAndPlays() {
         // nothing to restore
       }
     });
-    await page.goto(`${BASE}/?mode=feed&view=trending`, { waitUntil: 'domcontentloaded' });
+    /*
+     * The curated feed, whose first slide is the same game every time.
+     *
+     * This used trending, which reorders itself: about half of its runs put
+     * a game with no trailer first, and the check then reported "no trailer
+     * mounted" and failed for a reason that had nothing to do with sound.
+     * A check that intermittently proves nothing is worse than no check.
+     */
+    await page.goto(`${BASE}/?mode=feed&view=curated`, { waitUntil: 'domcontentloaded' });
 
     let seen = [];
     for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -2472,10 +2480,90 @@ async function aTrailerAsksWhatYouThought() {
 
 failures += await aTrailerAsksWhatYouThought();
 
+/*
+ * One game to play now, instead of nine thousand to browse.
+ *
+ * The thing worth guarding is that it ends in a decision and can be argued
+ * with: a pick, the reason for it, and a different pick when you say no. A
+ * picker that returns the same game however many times you ask is a list of
+ * one, which is the problem it was built to solve.
+ *
+ * Also guarded: it never claims to know a running time. Nothing in this app
+ * does, and the day something starts saying "about two hours" it will be
+ * making it up about the one thing the reader asked.
+ */
+async function aPickForTonight() {
+  const label = 'One pick for tonight';
+  const page = await browser.newPage({ viewport: { width: 430, height: 1200 } });
+  const problems = [];
+  page.on('pageerror', (error) => problems.push(String(error).slice(0, 110)));
+  let note = '';
+  const card = () =>
+    page.evaluate(() => {
+      const heading = [...document.querySelectorAll('h2')].find((n) =>
+        /What tonight/.test(n.textContent),
+      );
+      const sheet = heading ? heading.closest('div') : null;
+      const pick = sheet
+        ? [...sheet.querySelectorAll('button')].find((n) => n.className.includes('w-full gap-3'))
+        : null;
+      return pick ? pick.innerText.replace(/\n+/g, ' | ') : null;
+    });
+  try {
+    await page.goto(`${BASE}/?view=genius`, { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(5000);
+
+    const open = page.locator('button').filter({ hasText: 'What should I play tonight?' });
+    if ((await open.count()) === 0) {
+      problems.push('no way in from the For you shelf');
+    } else {
+      await open.first().click();
+      await page.waitForTimeout(1500);
+
+      const first = await card();
+      if (!first) problems.push('it opened without picking anything');
+
+      // It has to be arguable, or it is a list of one.
+      await page.locator('button').filter({ hasText: 'Something else' }).first().click();
+      await page.waitForTimeout(1200);
+      const second = await card();
+      if (!second) problems.push('saying no left it with nothing');
+      else if (second === first) problems.push('saying no gave back the same game');
+
+      // Narrowing has to bind, and has to say that it did.
+      await page.locator('button').filter({ hasText: 'Just a bit' }).first().click();
+      await page.waitForTimeout(700);
+      await page.locator('button').filter({ hasText: 'Cosy' }).first().click();
+      await page.waitForTimeout(1200);
+      const narrowed = await card();
+      if (!narrowed) {
+        problems.push('a short cosy evening came back empty from 506 games');
+      } else if (!/cozy/i.test(narrowed)) {
+        problems.push(`asked for cosy and got ${JSON.stringify(narrowed.slice(0, 60))}`);
+      }
+
+      const text = await page.evaluate(() => document.body.innerText);
+      if (/\b\d+\s*(hours?|hrs?|minutes?|mins?)\b/i.test(text)) {
+        problems.push('it quoted a running time, which nothing here knows');
+      }
+      note = `${(first ?? '').split(' | ')[0]} then ${(second ?? '').split(' | ')[0]}, narrowing holds`;
+    }
+    console.log(`${problems.length ? 'FAIL' : ' ok '} ${label.padEnd(32)} ${note}`);
+  } catch (error) {
+    problems.push(String(error).slice(0, 110));
+    console.log(`FAIL ${label.padEnd(32)} ${String(error).slice(0, 60)}`);
+  }
+  await page.close();
+  if (problems.length > 0) fail(label, problems.join('; '));
+  return problems.length > 0 ? 1 : 0;
+}
+
+failures += await aPickForTonight();
+
 await browser.close();
 stop();
 
-const total = SURFACES.length + 26;
+const total = SURFACES.length + 27;
 if (failures > 0) {
   // Named, not just counted, so the last line of a truncated log still says
   // what to go and look at.
